@@ -25,6 +25,34 @@ class GeometryTests(unittest.TestCase):
 
 
 class AuthorizationTests(unittest.TestCase):
+    def test_explicit_launch_and_typing_requests_select_native_tools(self):
+        from dive.planner import respond
+        from types import SimpleNamespace
+
+        class Brain:
+            def __init__(self):
+                self.selected = None
+
+            def stream_plan(self, messages, schemas, cancelled, on_text, selected=None):
+                self.selected = selected
+                return SimpleNamespace(content="", tool_calls=[])
+
+        for request, expected in (
+            ("Open Firefox", "launch"),
+            ("Type hello into the focused field", "write_text"),
+        ):
+            brain = Brain()
+            list(
+                respond(
+                    brain,
+                    [{"role": "system", "content": ""}, {"role": "user", "content": request}],
+                    True,
+                    lambda *_: self.fail("unexpected confirmation"),
+                    Event(),
+                )
+            )
+            self.assertEqual(brain.selected, expected)
+
     def test_guidance_denial(self):
         self.assertIn(
             "error",

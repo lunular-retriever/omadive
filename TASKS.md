@@ -25,3 +25,7 @@ Known validation limits: actual human PTT utterance, physical stop shortcut, IQ3
 | M7.6 | Integrated validation and deployment | Completed | M7.5 |
 
 M7 acceptance: user confirmed physical PTT and visible recognized text/answer; ordinary click and native sequence verified; final deployment active. Remaining noncritical coverage: actual German human-command accuracy, physical stop binding and speaking-time PTT interaction beyond handler tests, other monitor layouts and unexercised native controls.
+
+| M8.1 | Route explicit app-opening and typing requests to native tools | Completed | M7.6 |
+| M8.2 | Detach long-lived desktop app launch and verify observed result | Completed | M8.1 |
+| M8.3 | Focused live app-launch and text-entry validation, deployment | Completed | M8.2 |

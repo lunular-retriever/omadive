@@ -1,5 +1,5 @@
 # Specification
-A fully local Omarchy assistant with text, push-to-talk, streamed replies, guidance/highlights, authorized desktop actions and immediate cancellation. Reuse Localdive 0.2.5 where practical (Apache-2.0), existing Strata Qwen4 alias, CPU speech, a lightweight separate grounding model, native Hyprland capture/input and theme integration.
+A fully local Omarchy assistant with text, push-to-talk, streamed replies, guidance/highlights, authorized desktop actions and immediate cancellation. Action mode includes ordinary text entry into the currently focused application field and launch/focus of installed desktop applications. Reuse Localdive 0.2.5 where practical (Apache-2.0), existing Strata Qwen4 alias, CPU speech, a lightweight separate grounding model, native Hyprland capture/input and theme integration.
 
 ## Acceptance
 - Floating overlay, shortcut, visible mode and activity, settings, background lifecycle.

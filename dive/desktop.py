@@ -275,12 +275,16 @@ def launch(desktop_id):
         raise ValueError("Application name required")
     apps = applications()
     query = desktop_id.casefold()
-    matches = [
+    exact = [
         key
         for key, name in apps.items()
-        if query
-        in (key.casefold(), key.removesuffix(".desktop").casefold(), name.casefold())
+        if query in (
+            key.casefold(),
+            key.removesuffix(".desktop").casefold(),
+            name.casefold(),
+        )
     ]
+    matches = exact
     if not matches:
         matches = [key for key, name in apps.items() if query in name.casefold()]
     if len(matches) != 1:
@@ -290,7 +294,18 @@ def launch(desktop_id):
     key = matches[0]
     app_name = apps[key]
     identifier = key.removesuffix(".desktop")
-    run("gtk-launch", identifier)
+    try:
+        # Desktop applications are long-lived; never wait for their process to
+        # exit as if it were a short-lived IPC command.
+        subprocess.Popen(
+            ["gtk-launch", identifier],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError as exc:
+        raise RuntimeError(f"Could not launch {app_name}: {exc}") from exc
     for _ in range(25):
         match = next(
             (
