@@ -1,0 +1,71 @@
+name: mcp-registry
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    name: publish server.json
+    # On a tag it runs only when the release workflow publishes npm; otherwise run it by hand after npm publish.
+    if: github.event_name == 'workflow_dispatch' || vars.NPM_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.28
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set registry version from npm package
+        id: version
+        run: |
+          set -euo pipefail
+          version="$(jq -er '.version | strings | select(length > 0)' npm/package.json)"
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match npm package version ${version}." >&2
+            exit 1
+          fi
+
+          jq --arg v "$version" '.version = $v | .packages[0].version = $v' server.json > server.tmp
+          mv server.tmp server.json
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: sigstore/cosign-installer@v4.1.4
+      - name: Install mcp-publisher
+        run: |
+          set -euo pipefail
+          os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+          arch="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
+          archive="mcp-publisher_${os}_${arch}.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar xzf "$archive" mcp-publisher
+          rm -f "$archive" "$archive.sigstore.json"
+      - name: Validate server.json
+        run: ./mcp-publisher validate server.json
+      - name: Wait for the npm release
+        timeout-minutes: 10
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          i=0
+          while [ "$i" -lt 40 ]; do
+            if curl --fail --silent --show-error "https://registry.npmjs.org/localdive/${version}" > /dev/null; then
+              exit 0
+            fi
+            i=$((i + 1))
+            sleep 15
+          done
+          echo "npm did not serve localdive ${version}." >&2
+          exit 1
+      - name: Log in with GitHub OIDC
+        run: ./mcp-publisher login github-oidc
+      - name: Publish to the registry
+        run: ./mcp-publisher publish server.json

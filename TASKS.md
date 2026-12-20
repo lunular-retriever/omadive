@@ -1,0 +1,15 @@
+# Milestones
+| ID | Task | Status | Depends |
+|---|---|---|---|
+| M0.1 | Read technical reference and inspect live configuration/resources | Completed | |
+| M0.2 | Audit upstream and pin source | Completed | |
+| M0.3 | Project tracking and architecture | Completed | M0.2 |
+| M1.1 | Install minimal dependencies and configure authenticated provider | In progress | M0.3 |
+| M1.2 | Stream text, tools and cancellation against Strata | Pending | M1.1 |
+| M2.1 | Native capture, geometry, input and structured Hyprland tools | Pending | M1.2 |
+| M2.2 | Validate desktop actions and authorization | Pending | M2.1 |
+| M3.1 | Verify Deixis artifacts and runtime, test coexistence | Pending | M2.2 |
+| M3.2 | OCR, grounding, Qwen vision and guidance | Pending | M3.1 |
+| M4.1 | CPU speech recognition and synthesis, PTT and cancellation | Pending | M3.2 |
+| M5.1 | Overlay, modes, theme, shortcuts and service | Pending | M4.1 |
+| M6.1 | Setup, rollback, lifecycle, end-to-end tests, measured resources | Pending | M5.1 |

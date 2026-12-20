@@ -1,0 +1,4 @@
+# Decisions
+- Adapt Localdive 0.2.5, pinned f668bbe12e76e58ee689af8632a4c514271dd407 (Apache-2.0). Source includes OpenAI-compatible provider with streaming, tool calls and image messages, separately configurable brain/eyes/decider, Deixis adapter, Sherpa-ONNX voice, duplex cancellation and Qt pill/pointer/confirmation UI. Reuse these components. Linux screen/input/hotkeys currently center on MSS/X11/pynput; native backend and compositor shortcut required. Specialized decider tries first-token probabilities with schema fallback; assess Strata compatibility and prefer conventional tool planning when needed.
+- Keep existing IQ2 alias and authenticated endpoint; avoid Qwen startup duplication and changes to production files. Actual loaded resource measurements pending.
+- CPU speech via upstream Sherpa-ONNX path. Grounding runtime selection pending artifact verification; do not install Ollama solely because it is upstream default.

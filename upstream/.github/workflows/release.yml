@@ -1,0 +1,122 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and check the npm package without publishing it.
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  pypi:
+    name: publish localdive
+    # Skipped until the PyPI trusted publisher exists; set the repository variable PYPI_PUBLISH to true then.
+    if: vars.PYPI_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    environment: pypi
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - name: Build
+        run: uv build
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    name: github release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - name: Build
+        run: uv build
+      - name: Write release notes
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if [ -f CHANGELOG.md ] && grep -q "^## \[${version}\]" CHANGELOG.md; then
+            awk -v v="$version" '
+              $0 ~ "^## \\[" v "\\]" { inside = 1; next }
+              inside && /^## / { exit }
+              inside { print }
+            ' CHANGELOG.md > release-notes.md
+          else
+            printf 'Release %s.\n' "$GITHUB_REF_NAME" > release-notes.md
+          fi
+          cat release-notes.md
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v3
+        with:
+          body_path: release-notes.md
+          files: |
+            dist/*.whl
+            dist/*.tar.gz
+
+  npm:
+    name: publish npm launcher
+    needs: github-release
+    # Skipped while npm cannot match trusted publishers to this repository's OIDC
+    # subject (npm/cli#9969); set the repository variable NPM_PUBLISH to true once it can.
+    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.dry_run) || (vars.NPM_PUBLISH == 'true' && needs.github-release.result == 'success')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+      # npm 11.5.1+ supports trusted publishing (OIDC) and adds provenance.
+      - name: Use npm 11 for publishing
+        run: npm install -g npm@11.5.1
+      - name: Test
+        working-directory: npm
+        run: npm test
+      - name: Check the tag matches the package version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          pkg="$(node -p "require('./npm/package.json').version")"
+          [ "${GITHUB_REF_NAME#v}" = "$pkg" ] || { echo "tag $GITHUB_REF_NAME does not match npm version $pkg"; exit 1; }
+      # Trusted publishing only. Versions already on npm are skipped so a rerun is safe.
+      - name: Publish to npm
+        working-directory: npm
+        run: |
+          set -uo pipefail
+          name="$(node -p "require('./package.json').name")"
+          version="$(node -p "require('./package.json').version")"
+          if [ "$DRY_RUN" = "true" ]; then
+            npm publish --dry-run --access public --provenance
+            exit 0
+          fi
+          if npm view "$name@$version" version >/dev/null 2>&1; then
+            echo "$name@$version is already on npm; skipping."
+            exit 0
+          fi
+          if NODE_AUTH_TOKEN="" NPM_CONFIG_PROVENANCE=true npm publish --access public --provenance; then
+            exit 0
+          fi
+          echo "::error::Trusted publishing failed for $name@$version (npm/cli#9969). Publish it by hand with npm publish from npm/ and set NPM_PUBLISH to false."
+          exit 1
