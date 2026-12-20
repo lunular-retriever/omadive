@@ -10,3 +10,6 @@ A fully local Omarchy assistant with text, push-to-talk, streamed replies, guida
 - Repeatable user-scoped setup, start/stop/status/doctor and rollback, focused tests and documentation.
 
 Non-goals: duplicate Qwen weights/runtime, cloud inference, arbitrary shell/root tools, continuous listening by default, exhaustive benchmarks, replacing Omarchy components or changing Pi/Paseo.
+
+## Implemented architecture
+The pinned Localdive provider, Deixis prompt, AT-SPI adapter, Sherpa audio/speech and Qt pointer layer are reused by the `dive/` integration. A bounded streaming tool planner provides mode-aware read/write access with explicit confirmation and visual freshness checks. `dive/desktop.py` uses Hyprland IPC, grim, wtype and the project-built MIT wlrctl virtual pointer. `dive/ui.py` wraps a native floating Qt window and local user-only control socket. The grounder runs on CPU as a separate user service and the existing Strata model stays independent. The user-scoped setup installs only the assistant's launcher, bindings and services; models, runtime and Python dependencies stay under the project.

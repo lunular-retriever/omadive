@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(dirname "$(readlink -f "$0")")
+case "${1:-toggle}" in
+  setup) "$root/packaging/bootstrap.sh"; exec "$root/.venv/bin/python" "$root/packaging/install.py" setup ;;
+  uninstall) exec "$root/.venv/bin/python" "$root/packaging/install.py" "$1" ;;
+  start) systemctl --user start omarchy-dive.service ;;
+  stop) systemctl --user stop omarchy-dive.service omarchy-dive-grounding.service ;;
+  toggle|cancel|show)
+    command=${1:-toggle}
+    if [[ $command != cancel ]]; then systemctl --user start omarchy-dive.service; fi
+    "$root/.venv/bin/python" - "$command" <<'PY'
+import os,socket,sys,time
+from pathlib import Path
+path=Path(os.environ['XDG_RUNTIME_DIR'])/'omarchy-dive/control.sock'
+for _ in range(25):
+    try:
+        with socket.socket(socket.AF_UNIX) as s:
+            s.connect(str(path));s.sendall(sys.argv[1].encode());break
+    except (FileNotFoundError,ConnectionRefusedError):
+        if sys.argv[1]=='cancel':break
+        time.sleep(.1)
+else:raise SystemExit('Assistant control socket unavailable')
+PY
+    ;;
+  status) systemctl --user status omarchy-dive.service omarchy-dive-grounding.service --no-pager ;;
+  doctor) shift; PYTHONPATH="$root/upstream/src:$root" "$root/.venv/bin/python" -m dive.doctor "$@" ;;
+  text) shift; cd "$root"; PYTHONPATH="$root/upstream/src" exec .venv/bin/python -m dive "$@" ;;
+  *) echo 'Usage: omarchy-dive {setup|start|stop|toggle|show|cancel|status|doctor|text|uninstall}'; exit 2 ;;
+esac

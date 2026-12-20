@@ -1,0 +1,19 @@
+[Unit]
+Description=Omarchy Dive local desktop assistant
+After=graphical-session.target omarchy-dive-grounding.service
+Wants=omarchy-dive-grounding.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+WorkingDirectory=@ROOT@
+Environment=PYTHONPATH=@ROOT@/upstream/src
+Environment=QT_QPA_PLATFORM=wayland
+ExecStart=@ROOT@/.venv/bin/python -m dive.ui
+RuntimeDirectory=omarchy-dive
+RuntimeDirectoryMode=0700
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target
