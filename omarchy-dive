@@ -15,7 +15,7 @@ from pathlib import Path
 path=Path(os.environ['XDG_RUNTIME_DIR'])/'omarchy-dive/control.sock'
 if sys.argv[1]=='ptt-start' and os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
     import re
-    marker=path.parent.parent/'hypr'/os.environ['HYPRLAND_INSTANCE_SIGNATURE']/('omarchy-held-'+re.sub(r'[^a-zA-Z0-9]','_', 'SUPER + CTRL + ALT + SPACE'))
+    marker=path.parent.parent/'hypr'/os.environ['HYPRLAND_INSTANCE_SIGNATURE']/('omarchy-held-'+re.sub(r'[^a-zA-Z0-9]','_', 'SUPER + CTRL + ALT + V'))
     if not marker.exists():sys.exit(0)
 for _ in range(25):
     try:

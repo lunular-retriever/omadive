@@ -29,3 +29,5 @@ M7 acceptance: user confirmed physical PTT and visible recognized text/answer; o
 | M8.1 | Route explicit app-opening and typing requests to native tools | Completed | M7.6 |
 | M8.2 | Detach long-lived desktop app launch and verify observed result | Completed | M8.1 |
 | M8.3 | Focused live app-launch and text-entry validation, deployment | Completed | M8.2 |
+
+| M9.1 | Move hold-to-talk off Omarchy Alt+Space dictation chord; verify deployment | Completed | M8.3 |

@@ -178,6 +178,16 @@ class ConfigurationTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             module.remove_block(module.START + "\n")
 
+    def test_ptt_binding_avoids_omarchy_dictation_chord(self):
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[1]
+        binding = (root / "packaging/omarchy-dive.lua").read_text()
+        launcher = (root / "omarchy-dive").read_text()
+        self.assertIn("SUPER + CTRL + ALT + V", binding)
+        self.assertNotIn("SUPER + CTRL + ALT + SPACE", binding)
+        self.assertIn("SUPER + CTRL + ALT + V", launcher)
+
 
 if __name__ == "__main__":
     unittest.main()
