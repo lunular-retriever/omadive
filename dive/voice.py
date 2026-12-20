@@ -5,10 +5,48 @@ import numpy as np
 
 from localdive.voice.audio import AudioPlayer, Microphone, resolve_device
 from localdive.voice.models import model_path
-from localdive.voice.stt import load_stt
+from localdive.voice.stt import SherpaSTT, whisper_language
+import sherpa_onnx
 from localdive.voice.tts import load_tts
 
 CACHE = Path(__file__).resolve().parents[1] / "artifacts/voice"
+SMALL = CACHE / "sherpa-onnx-whisper-small"
+
+
+class SmallSTT(SherpaSTT):
+    def transcribe(self, audio, sample_rate):
+        stream = self._recognizer.create_stream()
+        stream.set_option("max_tokens_per_second", "12")
+        stream.set_option("max_context_tokens", "256")
+        stream.accept_waveform(
+            sample_rate, np.asarray(audio, dtype=np.float32).reshape(-1)
+        )
+        self._recognizer.decode_stream(stream)
+        return str(stream.result.text or "").strip()
+
+
+def load_small(language):
+    paths = [
+        SMALL / name
+        for name in (
+            "small-encoder.int8.onnx",
+            "small-decoder.int8.onnx",
+            "small-tokens.txt",
+        )
+    ]
+    if not all(path.is_file() for path in paths):
+        raise RuntimeError("Whisper Small missing; run setup")
+    return SmallSTT(
+        sherpa_onnx.OfflineRecognizer.from_whisper(
+            encoder=str(paths[0]),
+            decoder=str(paths[1]),
+            tokens=str(paths[2]),
+            language=whisper_language(language),
+            task="transcribe",
+            num_threads=4,
+            provider="cpu",
+        )
+    )
 
 
 class Voice:
@@ -21,13 +59,16 @@ class Voice:
         self.mic = None
         self.samples = []
         self.count = 0
+        self.level = 0.0
 
     def start(self):
         self.samples = []
         self.count = 0
+        self.level = 0.0
 
         def on_block(block):
             if self.count < 16000 * 30:
+                self.level = float(np.sqrt(np.mean(np.square(block))))
                 self.samples.append(block.copy())
                 self.count += len(block)
 
@@ -39,20 +80,25 @@ class Voice:
             self.mic.close()
             self.mic = None
 
-    def transcribe(self):
+    def take_audio(self):
         self.close_mic()
         audio, self.samples = self.samples, []
+        return audio
+
+    def transcribe(self, audio=None):
+        if audio is None:
+            audio = self.take_audio()
         if not audio:
             return ""
         samples = np.concatenate(audio)
         if np.max(np.abs(samples)) < 0.002:
             return ""
+        peak = float(np.max(np.abs(samples)))
+        if peak < 0.20:
+            samples = samples * min(3.0, 0.20 / peak)
+        samples = np.pad(samples, (1600, 2400))
         if self.recognizer is None:
-            if not model_path("stt-whisper-tiny", cache=CACHE):
-                raise RuntimeError("Speech model missing; run setup")
-            self.recognizer = load_stt(
-                "stt-whisper-tiny", cache=CACHE, num_threads=4, language=self.language
-            )
+            self.recognizer = load_small(self.language)
         return self.recognizer.transcribe(samples, 16000)
 
     def speak(self, sentences):

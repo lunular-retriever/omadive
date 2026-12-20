@@ -43,8 +43,10 @@ fixture = None
 ensure_strata()
 brain = StrataBrain()
 try:
-    desktop.workspace(3)
-    desktop.workspace(4)
+    request("Switch to workspace 3.")
+    assert desktop.current_workspace() == 3
+    request("Go to the next workspace.")
+    assert desktop.current_workspace() == 4
     fixture = subprocess.Popen(
         [str(Path(".venv/bin/python").absolute()), "tests/gui_fixture.py"],
         env=dict(os.environ, QT_QPA_PLATFORM="wayland"),

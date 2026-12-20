@@ -15,3 +15,13 @@
 | M6.1 | Setup, rollback, lifecycle, end-to-end tests, measured resources | Completed | M5.1 |
 
 Known validation limits: actual human PTT utterance, physical stop shortcut, IQ3 live run, multi-monitor/scaling beyond current monitor, and drag/scroll/window-move/launch representative action coverage remain untested. See README and TESTS.
+
+| M7.1 | Click-through highlight and lifecycle | Completed | M6.1 |
+| M7.2 | Consequence-based authorization | Completed | M7.1 |
+| M7.2b | Native-first tool selection and execution | Completed | M7.2 |
+| M7.3 | Global hold-to-talk | Completed | M7.2b |
+| M7.4 | Capture and transcription quality | Completed | M7.3 |
+| M7.5 | Interface redesign and visual refinement | Completed | M7.4 |
+| M7.6 | Integrated validation and deployment | Completed | M7.5 |
+
+M7 acceptance: user confirmed physical PTT and visible recognized text/answer; ordinary click and native sequence verified; final deployment active. Remaining noncritical coverage: actual German human-command accuracy, physical stop binding and speaking-time PTT interaction beyond handler tests, other monitor layouts and unexercised native controls.

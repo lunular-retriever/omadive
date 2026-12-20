@@ -27,5 +27,18 @@ fetch "$base/mmproj-Deixis-0.8B-F16.gguf" artifacts/deixis/mmproj-Deixis-0.8B-F1
 PYTHONPATH=upstream/src .venv/bin/python - <<'PY'
 from pathlib import Path
 from localdive.voice.models import ensure_models
-ensure_models(['stt-whisper-tiny','tts-supertonic-3'],cache=Path('artifacts/voice'))
+ensure_models(['tts-supertonic-3'],cache=Path('artifacts/voice'))
 PY
+
+small=artifacts/voice/sherpa-onnx-whisper-small
+if [[ ! -f $small/small-decoder.int8.onnx || ! -f $small/small-encoder.int8.onnx || ! -f $small/small-tokens.txt ]]; then
+  available=$(df -Pk . | awk 'NR==2{print $4}')
+  (( available > 1572864 )) || { echo 'Whisper Small needs at least 1.5 GiB free disk space'; exit 1; }
+  fetch https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-small.tar.bz2 artifacts/voice/whisper-small.tar.bz2 486a46afbb7ba798507190ffe02fea2dd726049af212e774537efac6afb210a6
+  tar -xjf artifacts/voice/whisper-small.tar.bz2 -C artifacts/voice sherpa-onnx-whisper-small/small-decoder.int8.onnx sherpa-onnx-whisper-small/small-encoder.int8.onnx sherpa-onnx-whisper-small/small-tokens.txt
+  rm artifacts/voice/whisper-small.tar.bz2
+fi
+printf '%s  %s\n' \
+  acad50b5c782696e91b55914cc5ab4f756f1532f76e22aa6fc615f39fb69a8ee "$small/small-decoder.int8.onnx" \
+  4cbe7b22fa9026b843b60a68640c747de05bafb1a11b57edc0e66c232d9f33a9 "$small/small-encoder.int8.onnx" \
+  b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126 "$small/small-tokens.txt" | sha256sum -c -
