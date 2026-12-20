@@ -2,6 +2,8 @@
 
 A fully local desktop assistant for Omarchy, adapted from [Localdive](https://github.com/EschatiaLabs/localdive). It uses the existing authenticated Strata Qwen4 endpoint, native Wayland desktop tools, CPU Deixis visual grounding and CPU speech. The application is installed in this repository and runs as two user-scoped services.
 
+See the [SVG architecture diagram](docs/architecture.svg) for the request, reasoning, authorization and desktop-control flow.
+
 ## Launch and use
 
 - **Super+Ctrl+Shift+D** toggles the floating assistant. The physical shortcut was confirmed on this machine.

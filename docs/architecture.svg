@@ -1,0 +1,189 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-labelledby="title desc">
+  <title id="title">How Omarchy Dive works</title>
+  <desc id="desc">A local desktop assistant flow from text or push-to-talk through the planner, Strata reasoning, native desktop tools and visual grounding, with guidance and action authorization, cancellation, and local speech output.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0c1220"/>
+      <stop offset="1" stop-color="#121b2b"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#8ad8ff"/>
+      <stop offset="1" stop-color="#9ba8ff"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000814" flood-opacity=".32"/>
+    </filter>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#71839f"/>
+    </marker>
+    <marker id="arrowBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#85d5ff"/>
+    </marker>
+    <style>
+      text { font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+      .title { fill:#f2f6ff; font-size:38px; font-weight:720; letter-spacing:-.7px; }
+      .subtitle { fill:#9aabc4; font-size:16px; }
+      .eyebrow { fill:#8ad8ff; font-size:12px; font-weight:700; letter-spacing:1.6px; }
+      .card { fill:#182438; stroke:#2b3b54; stroke-width:1.4; }
+      .card2 { fill:#1b2b41; stroke:#344a67; stroke-width:1.4; }
+      .cardTitle { fill:#f2f6ff; font-size:19px; font-weight:650; }
+      .body { fill:#bac7d9; font-size:14px; }
+      .small { fill:#91a2bc; font-size:12px; }
+      .pill { fill:#21344d; stroke:#39516f; stroke-width:1; }
+      .pillText { fill:#dce8f6; font-size:12px; font-weight:600; }
+      .line { fill:none; stroke:#71839f; stroke-width:2.2; marker-end:url(#arrow); }
+      .lineBlue { fill:none; stroke:#85d5ff; stroke-width:2.6; marker-end:url(#arrowBlue); }
+      .dashed { stroke-dasharray:7 7; }
+    </style>
+  </defs>
+
+  <rect width="1600" height="1000" rx="0" fill="url(#bg)"/>
+  <circle cx="1450" cy="30" r="250" fill="#3855a0" opacity=".08"/>
+  <circle cx="120" cy="980" r="300" fill="#39a3c4" opacity=".05"/>
+
+  <text x="64" y="54" class="eyebrow">LOCAL DESKTOP ASSISTANT</text>
+  <text x="64" y="103" class="title">How Omarchy Dive works</text>
+  <text x="64" y="132" class="subtitle">Your request stays on this machine—from speech and reasoning to desktop control.</text>
+  <g transform="translate(1280 52)">
+    <rect width="250" height="42" rx="21" fill="#142a31" stroke="#2d5a5b"/>
+    <circle cx="22" cy="21" r="5" fill="#79e2b3"/>
+    <text x="38" y="26" fill="#b9e8d4" font-size="13" font-weight="650">LOCAL · NO CLOUD INFERENCE</text>
+  </g>
+
+  <!-- User input -->
+  <g filter="url(#shadow)">
+    <rect x="64" y="178" width="270" height="242" rx="20" class="card"/>
+  </g>
+  <text x="88" y="211" class="eyebrow">01 · INPUT</text>
+  <text x="88" y="244" class="cardTitle">You</text>
+  <rect x="88" y="264" width="222" height="54" rx="12" class="card2"/>
+  <circle cx="112" cy="291" r="12" fill="#274861"/>
+  <path d="M108 288h8v8a4 4 0 0 1-8 0z M106 297a6 6 0 0 0 12 0 M112 303v4 M108 307h8" fill="none" stroke="#9be1ff" stroke-width="1.6" stroke-linecap="round"/>
+  <text x="134" y="287" class="cardTitle" font-size="15">Voice</text>
+  <text x="134" y="306" class="small">Hold Super+Ctrl+Alt+V</text>
+  <rect x="88" y="330" width="222" height="54" rx="12" class="card2"/>
+  <circle cx="112" cy="357" r="12" fill="#343d63"/>
+  <path d="M107 357h10 M112 352v10" stroke="#c2c7ff" stroke-width="1.8" stroke-linecap="round"/>
+  <text x="134" y="353" class="cardTitle" font-size="15">Text</text>
+  <text x="134" y="372" class="small">Type in the floating panel</text>
+  <text x="88" y="405" class="small">Release to transcribe · transcript is shown</text>
+
+  <!-- Speech recognition -->
+  <g filter="url(#shadow)">
+    <rect x="64" y="468" width="270" height="140" rx="20" class="card"/>
+  </g>
+  <text x="88" y="501" class="eyebrow">LOCAL VOICE</text>
+  <text x="88" y="535" class="cardTitle">Sherpa-ONNX</text>
+  <text x="88" y="560" class="body">Whisper Small · CPU</text>
+  <text x="88" y="584" class="small">English / German · audio stays local</text>
+
+  <!-- Controller / planner -->
+  <g filter="url(#shadow)">
+    <rect x="414" y="178" width="350" height="430" rx="22" class="card"/>
+  </g>
+  <text x="440" y="211" class="eyebrow">02 · ORCHESTRATION</text>
+  <text x="440" y="247" class="cardTitle">Dive controller</text>
+  <text x="440" y="272" class="body">Plans the request, calls tools, checks results</text>
+  <rect x="440" y="294" width="298" height="104" rx="14" class="card2"/>
+  <text x="460" y="323" class="eyebrow">MODE GATE</text>
+  <rect x="460" y="340" width="108" height="34" rx="17" fill="#28344d" stroke="#495a7b"/>
+  <text x="482" y="362" class="pillText">Guidance</text>
+  <text x="580" y="362" class="small">read-only</text>
+  <rect x="460" y="376" width="108" height="0" rx="17" fill="#27453e"/>
+  <text x="460" y="388" class="small">Action mode authorizes ordinary reversible steps.</text>
+  <rect x="440" y="418" width="298" height="74" rx="14" class="card2"/>
+  <text x="460" y="447" class="cardTitle" font-size="15">Native first</text>
+  <text x="460" y="470" class="body">Use structured tools before visual control.</text>
+  <rect x="440" y="510" width="298" height="70" rx="14" class="card2"/>
+  <text x="460" y="539" class="cardTitle" font-size="15">Honest outcome</text>
+  <text x="460" y="562" class="body">No tool or tool error → report it, not “Done.”</text>
+
+  <!-- Reasoning model -->
+  <g filter="url(#shadow)">
+    <rect x="854" y="178" width="315" height="180" rx="20" class="card"/>
+  </g>
+  <text x="880" y="211" class="eyebrow">03 · REASONING</text>
+  <text x="880" y="247" class="cardTitle">Strata · Qwen4</text>
+  <text x="880" y="274" class="body">Existing model alias and service</text>
+  <rect x="880" y="294" width="260" height="38" rx="19" class="pill"/>
+  <text x="900" y="319" class="pillText">Authenticated loopback · :18281</text>
+
+  <!-- Native tools -->
+  <g filter="url(#shadow)">
+    <rect x="854" y="398" width="315" height="190" rx="20" class="card"/>
+  </g>
+  <text x="880" y="431" class="eyebrow">04A · STRUCTURED TOOLS</text>
+  <text x="880" y="466" class="cardTitle">Native desktop control</text>
+  <text x="880" y="493" class="body">Hyprland IPC · workspaces · windows</text>
+  <text x="880" y="517" class="body">Installed apps · audio · media · system info</text>
+  <text x="880" y="552" class="small">No screenshots needed for deterministic tasks.</text>
+  <text x="880" y="572" class="small">Uses native Wayland input only when needed.</text>
+
+  <!-- Visual path -->
+  <g filter="url(#shadow)">
+    <rect x="854" y="628" width="315" height="258" rx="20" class="card"/>
+  </g>
+  <text x="880" y="661" class="eyebrow">04B · SCREEN TASKS</text>
+  <text x="880" y="696" class="cardTitle">Visual understanding</text>
+  <rect x="880" y="716" width="262" height="45" rx="11" class="card2"/>
+  <text x="898" y="744" class="body">grim screenshot · in memory</text>
+  <rect x="880" y="772" width="124" height="48" rx="11" class="pill"/>
+  <text x="897" y="793" class="pillText">AT-SPI / OCR</text>
+  <text x="897" y="810" class="small">first choice</text>
+  <rect x="1018" y="772" width="124" height="48" rx="11" class="pill"/>
+  <text x="1034" y="793" class="pillText">Deixis · CPU</text>
+  <text x="1034" y="810" class="small">visual fallback</text>
+  <text x="880" y="850" class="small">Qwen vision can describe the captured screen.</text>
+  <text x="880" y="870" class="small">Highlights use a click-through Quickshell layer.</text>
+
+  <!-- Authorization / input -->
+  <g filter="url(#shadow)">
+    <rect x="1230" y="398" width="306" height="230" rx="20" class="card"/>
+  </g>
+  <text x="1256" y="431" class="eyebrow">05 · AUTHORIZATION</text>
+  <text x="1256" y="466" class="cardTitle">Check before input</text>
+  <text x="1256" y="494" class="body">Verify active window and fresh target.</text>
+  <text x="1256" y="518" class="body">Ordinary clear actions run automatically.</text>
+  <rect x="1256" y="540" width="254" height="42" rx="12" fill="#382c27" stroke="#765743"/>
+  <text x="1272" y="566" fill="#ffcf9f" font-size="13" font-weight="650">Review risky / unverified clicks</text>
+  <text x="1256" y="607" class="small">Cancellation stops queued work.</text>
+
+  <g filter="url(#shadow)">
+    <rect x="1230" y="668" width="306" height="128" rx="20" class="card"/>
+  </g>
+  <text x="1256" y="702" class="eyebrow">06 · DESKTOP</text>
+  <text x="1256" y="737" class="cardTitle">Wayland / Hyprland</text>
+  <text x="1256" y="764" class="body">wlrctl · wtype · native app APIs</text>
+  <text x="1256" y="785" class="small">Result returns to the planner</text>
+
+  <!-- Audio output -->
+  <g filter="url(#shadow)">
+    <rect x="414" y="684" width="350" height="142" rx="20" class="card"/>
+  </g>
+  <text x="440" y="717" class="eyebrow">LOCAL RESPONSE</text>
+  <text x="440" y="752" class="cardTitle">Supertonic 3 · CPU</text>
+  <text x="440" y="779" class="body">Optional spoken reply</text>
+  <text x="440" y="805" class="small">Text response returns to the floating UI.</text>
+
+  <!-- Flows -->
+  <path d="M334 291 H374 V320 H414" class="lineBlue"/>
+  <path d="M334 357 H374 V320" class="lineBlue"/>
+  <path d="M199 420 V468" class="lineBlue"/>
+  <path d="M334 538 H382 V525 H414" class="lineBlue"/>
+  <path d="M764 268 H854" class="lineBlue"/>
+  <path d="M854 326 H812 V452 H764" class="line dashed"/>
+  <path d="M764 455 H810 V493 H854" class="lineBlue"/>
+  <path d="M854 548 H810 V535 H764" class="line dashed"/>
+  <path d="M764 548 H814 V756 H854" class="lineBlue"/>
+  <path d="M1169 513 H1230" class="lineBlue"/>
+  <path d="M1169 755 H1200 V552 H1230" class="lineBlue"/>
+  <path d="M1383 628 V668" class="lineBlue"/>
+  <path d="M1230 731 H1195 V876 H790 V580 H764" class="line dashed"/>
+  <path d="M589 608 V684" class="lineBlue"/>
+
+  <!-- Labels / footer -->
+  <rect x="64" y="910" width="1472" height="54" rx="16" fill="#131f30" stroke="#293b53"/>
+  <circle cx="91" cy="937" r="6" fill="#79e2b3"/>
+  <text x="110" y="942" class="body">Private by design: reasoning, speech and screen analysis run locally; screenshots and audio are not saved by default.</text>
+  <text x="1370" y="942" class="small">Omarchy Dive · architecture</text>
+</svg>
