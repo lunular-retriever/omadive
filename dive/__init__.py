@@ -1,0 +1,1 @@
+"""Omarchy integration for Localdive."""

@@ -1,0 +1,5 @@
+httpx==0.29.0
+pillow==13.0.0
+numpy==2.5.5
+platformdirs==4.16.0
+tomli-w==1.2.0
