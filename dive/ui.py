@@ -699,7 +699,7 @@ class Assistant(QWidget):
 
     def set_status(self, state):
         self.status.setText(state)
-        self.compact_status.setText(state[:70])
+        self.compact_status.setText(f"{self.mode.currentText()} · {state[:55]}")
         if self.busy and not self.isVisible() and not self.confirm_dialog:
             self.compact.show()
 
