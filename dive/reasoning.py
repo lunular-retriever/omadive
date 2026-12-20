@@ -18,7 +18,7 @@ def credential():
     if provider['baseUrl'].rstrip('/') != BASE_URL:
         raise ValueError('Existing Pi Strata endpoint does not match the local endpoint')
     key = provider['apiKey']
-    if key.startswith('!'):
+    if isinstance(key, str) and key.startswith('!'):
         # Pi uses a shell command reference; read only the known credential file.
         state = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state'))
         key = (state / 'strata-qwen4/api-key').read_text().strip()

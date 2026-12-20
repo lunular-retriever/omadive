@@ -7,3 +7,5 @@ __pycache__/
 TECHNICAL.md
 
 .uv-cache/
+build/
+artifacts/
