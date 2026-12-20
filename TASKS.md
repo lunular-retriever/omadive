@@ -31,3 +31,5 @@ M7 acceptance: user confirmed physical PTT and visible recognized text/answer; o
 | M8.3 | Focused live app-launch and text-entry validation, deployment | Completed | M8.2 |
 
 | M9.1 | Move hold-to-talk off Omarchy Alt+Space dictation chord; verify deployment | Completed | M8.3 |
+
+| M10.1 | Explain visual approval reasons and isolate worker-to-Qt callbacks; validate and deploy | Completed | M9.1 |

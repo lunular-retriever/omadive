@@ -10,7 +10,7 @@ import time
 import tomllib
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QTimer, Qt, Signal
+from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QTextCursor
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtWidgets import (
@@ -46,17 +46,6 @@ SOCKET = str(
 )
 
 
-class Events(QObject):
-    text = Signal(str)
-    status = Signal(str)
-    done = Signal(str)
-    capture = Signal(object)
-    restore = Signal()
-    confirm = Signal(object)
-    point = Signal(object, str)
-    transcript = Signal(str)
-
-
 class Assistant(QWidget):
     def __init__(self):
         super().__init__()
@@ -79,7 +68,9 @@ class Assistant(QWidget):
             self.settings["microphone"],
             self.settings["output"],
         )
-        self.events = Events()
+        # Workers hand plain Python data to this queue. Qt widgets and Qt
+        # signal wrappers are touched only by the GUI thread.
+        self.ui_events = queue.Queue()
         self.cancelled = threading.Event()
         self.busy = False
         self.recording = False
@@ -144,14 +135,9 @@ class Assistant(QWidget):
         layout.addWidget(self.output, 1)
         layout.addLayout(row)
         layout.addLayout(bottom)
-        self.events.text.connect(self.append_text)
-        self.events.status.connect(self.set_status)
-        self.events.done.connect(self.finish)
-        self.events.capture.connect(self.hide_for_capture)
-        self.events.restore.connect(self.restore)
-        self.events.confirm.connect(self.ask_confirmation)
-        self.events.point.connect(self.show_point)
-        self.events.transcript.connect(self.recognized)
+        self.event_pump = QTimer(self)
+        self.event_pump.timeout.connect(self.process_ui_events)
+        self.event_pump.start(10)
         self.compact = QWidget(
             None,
             Qt.WindowType.Tool
@@ -259,6 +245,29 @@ class Assistant(QWidget):
         except (OSError, KeyError, ValueError):
             pass
 
+    def post_ui(self, name, *args):
+        self.ui_events.put((name, args))
+
+    def process_ui_events(self):
+        handlers = {
+            "text": self.append_text,
+            "status": self.set_status,
+            "done": self.finish,
+            "capture": self.hide_for_capture,
+            "restore": self.restore,
+            "confirm": self.ask_confirmation,
+            "point": self.show_point,
+            "transcript": self.recognized,
+        }
+        for _ in range(100):
+            try:
+                name, args = self.ui_events.get_nowait()
+            except queue.Empty:
+                return
+            handler = handlers.get(name)
+            if handler is not None:
+                handler(*args)
+
     def save_settings(self, *_):
         self.settings["speak"] = self.speak.isChecked()
         CONFIG.parent.mkdir(parents=True, exist_ok=True)
@@ -363,7 +372,7 @@ class Assistant(QWidget):
 
     def capture_screen(self):
         ready = threading.Event()
-        self.events.capture.emit(ready)
+        self.post_ui("capture", ready)
         if not ready.wait(2) or self.cancelled.is_set():
             raise RuntimeError("Capture cancelled")
         return desktop.capture(max_side=1920)
@@ -388,7 +397,7 @@ class Assistant(QWidget):
                 return False
             request["window_address"] = window["address"]
             request["args"] = dict(args, window=window.get("title", ""))
-        self.events.confirm.emit(request)
+        self.post_ui("confirm", request)
         while not event.wait(0.1):
             if self.cancelled.is_set():
                 return False
@@ -410,6 +419,22 @@ class Assistant(QWidget):
         title.setObjectName("brand")
         layout.addWidget(title)
         summary=QLabel(request["name"].replace("_"," ").capitalize()+" requires approval.")
+        if request["name"] == "click_target":
+            source = request["args"].get("source")
+            if source == "Deixis":
+                summary.setText(
+                    "I found this target by visual grounding only; text/accessibility did not verify it. Check the target before allowing the click."
+                )
+            elif str(request["args"].get("target", "")).casefold() in {
+                "ok", "yes", "confirm", "accept", "agree", "continue", "allow", "authorize"
+            }:
+                summary.setText(
+                    "This control may confirm or authorize an operation. Check the target before allowing the click."
+                )
+            else:
+                summary.setText(
+                    "This click matched a risk-sensitive request or application. Check the target and consequence before allowing it."
+                )
         summary.setWordWrap(True)
         layout.addWidget(summary)
         details=QPlainTextEdit()
@@ -502,7 +527,7 @@ class Assistant(QWidget):
                         try:
                             self.voice.speak(sentences())
                         except Exception as exc:
-                            self.events.status.emit("Speech error: " + str(exc)[:100])
+                            self.post_ui("status", "Speech error: " + str(exc)[:100])
 
                     speech_thread = threading.Thread(target=say, daemon=True)
                     speech_thread.start()
@@ -511,7 +536,7 @@ class Assistant(QWidget):
                     nonlocal pending
                     if self.cancelled.is_set():
                         return
-                    self.events.text.emit(value)
+                    self.post_ui("text", value)
                     if speak:
                         pending += value
                         if re.search(r"[.!?]\s$", pending):
@@ -525,19 +550,19 @@ class Assistant(QWidget):
                     self.confirm,
                     self.cancelled,
                     self.capture_screen,
-                    self.events.point.emit,
+                    lambda point, label: self.post_ui("point", point, label),
                     chunk,
-                    self.events.status.emit,
+                    lambda state: self.post_ui("status", state),
                 ):
                     result += value
                 if speak and not self.cancelled.is_set():
                     if pending:
                         speech_queue.put(pending)
                     speech_queue.put(None)
-                    self.events.status.emit("Speaking")
+                    self.post_ui("status", "Speaking")
             except Exception as exc:
                 if not self.cancelled.is_set():
-                    self.events.text.emit("\nError: " + str(exc)[:250])
+                    self.post_ui("text", "\nError: " + str(exc)[:250])
             finally:
                 speech_queue.put(None)
                 if self.brain:
@@ -545,7 +570,7 @@ class Assistant(QWidget):
                     self.brain = None
                 if speech_thread:
                     speech_thread.join()
-                self.events.done.emit(result)
+                self.post_ui("done", result)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -637,10 +662,10 @@ class Assistant(QWidget):
 
         def work():
             try:
-                self.events.transcript.emit(self.voice.transcribe(audio))
+                self.post_ui("transcript", self.voice.transcribe(audio))
             except Exception as exc:
-                self.events.status.emit("Speech error: " + str(exc)[:100])
-                self.events.transcript.emit("")
+                self.post_ui("status", "Speech error: " + str(exc)[:100])
+                self.post_ui("transcript", "")
 
         threading.Thread(target=work, daemon=True).start()
 

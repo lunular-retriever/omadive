@@ -3,6 +3,7 @@ A fully local Omarchy assistant with text, push-to-talk, streamed replies, guida
 
 ## Acceptance
 - Floating overlay, shortcut, visible mode and activity, settings, background lifecycle.
+- Explain consequential or visually uncertain approval prompts; keep worker-to-Qt updates on the GUI thread.
 - Authenticated reasoning against either existing quantization, bounded history/output and serialized requests. Preserve production context and native vision.
 - Native screenshot and window geometry, reliable coordinate mapping, OCR/accessibility before grounding, structured desktop operations; confirmation for consequential actions; no actions in guidance mode.
 - Local English/German speech where practical, push-to-talk, incremental output and interruption.

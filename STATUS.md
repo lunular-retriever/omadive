@@ -1,5 +1,5 @@
-# Current checkpoint — M8 complete
-M8 app launch and ordinary typing fixes remain installed and validated. M9 moved Dive's global PTT chord to Super+Ctrl+Alt+V because the old Space chord overlapped Omarchy dictation on Alt+Space. Live Hyprland has the new Dive press/release bindings and original Omarchy Alt+Space dictation binding; no config errors. Setup repeated, Dive restarted, Strata/Paseo/grounding active. Physical confirmation of the new key chord is pending. No model or resource-policy changes.
+# Current checkpoint — M10 complete
+M10 replaces worker-thread Qt signal calls with a Python queue drained on the GUI thread after the Python 3.12 UI process segfaulted while destroying a Qt connection in a worker. Approval dialog explains Deixis-only grounding or risk-sensitive controls. Ten synthetic offscreen approvals succeeded. Updated service restarted; `doctor` returns 200 for Strata and Deixis, with assistant, grounding, Strata and Paseo active. No new crash observed after restart. A physical click approval was not separately exercised after the fix.
 
 ## M7 results
 - **Highlight:** replaced fullscreen Qt xdg toplevel with dedicated Quickshell layer-shell empty input region / no keyboard focus. Actual disposable native button received mouse click and keyboard text while marker visible; 6s timeout and cancellation checked. Configurable 1–30s expiry. Clear on hide/new request/cancel/capture; process scoped to assistant service.
@@ -13,4 +13,4 @@ M8 app launch and ordinary typing fixes remain installed and validated. M9 moved
 - `~/.config/omarchy-dive/settings.json`; managed user units `omarchy-dive{,-grounding}.service`, launcher `~/.local/bin/omarchy-dive`, desktop entry and managed block `~/.config/hypr/bindings.lua`. First original backup `~/.local/state/omarchy-dive/bindings-1797775296434418741.lua`; normal uninstall removes owned block. Latest setup verified. Use `omarchy-dive setup`, `start`, `stop`, `status`, `doctor`, `uninstall`. No system changes outside owned integration.
 
 ## Remaining limits / next task
-M9 source and deployment are complete. User should use Super+Ctrl+Alt+V for Dive hold-to-talk; Alt+Space remains Omarchy dictation. Physical press/release confirmation is the only outstanding check for this chord change. Do not repeat speech benchmarks. General text entry depends on the active field already being focused; sensitive contexts remain protected.
+M8 app launch and typing fixes and M9 shortcut change remain deployed. User should use Super+Ctrl+Alt+V for Dive hold-to-talk; Alt+Space remains Omarchy dictation. Remaining M7 physical/coverage limits are in README and TESTS. If another approval appears, dialog now gives the reason; use it for the first post-fix live check. Avoid historical benchmarks.
