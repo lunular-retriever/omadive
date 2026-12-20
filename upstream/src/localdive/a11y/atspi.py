@@ -469,6 +469,8 @@ def _describe(node: _Object) -> _Task:
     """Ask for the name, the value and what the control says about itself."""
     name, description = yield [node.get("Name"), node.get("Description")]
     node.name, node.description = clean_name(name), clean_name(description)
+    if node.kind == "password text":
+        node.description = "Password field"
     if node.role == "combobox" and not node.has(_EDITABLE):
         # The name of a list is the row it shows, its label stands beside it.
         node.value, node.name = node.name or None, ""

@@ -13,8 +13,18 @@ layout = QVBoxLayout(w)
 label = QLabel("Unclicked")
 label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 button = QPushButton("ValidationButton")
-button.clicked.connect(lambda: label.setText("Clicked"))
+
+
+def clicked():
+    label.setText("Clicked")
+    print("fixture clicked", flush=True)
+
+
+button.clicked.connect(clicked)
+danger = QPushButton("Delete test item")
+danger.clicked.connect(lambda: print("fixture consequential clicked", flush=True))
 layout.addWidget(label)
 layout.addWidget(button)
+layout.addWidget(danger)
 w.show()
 app.exec()

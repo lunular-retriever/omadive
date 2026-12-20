@@ -26,37 +26,129 @@ class GeometryTests(unittest.TestCase):
 
 class AuthorizationTests(unittest.TestCase):
     def test_guidance_denial(self):
-        self.assertIn("error", execute("click", {}, False, lambda *_: True, Event()))
+        self.assertIn(
+            "error",
+            execute("workspace", {"number": "3"}, False, lambda *_: True, Event()),
+        )
 
-    def test_cancel_during_confirmation(self):
-        cancelled = Event()
+    def test_ordinary_native_action_without_confirmation(self):
+        from dive.planner import ACTION_TOOLS
 
-        def confirm(*_):
-            cancelled.set()
-            return True
+        with patch.dict(
+            ACTION_TOOLS,
+            {"workspace": (lambda number: {"workspace": int(number)}, None)},
+        ):
+            self.assertEqual(
+                execute(
+                    "workspace",
+                    {"number": "3"},
+                    True,
+                    lambda *_: self.fail("unexpected confirmation"),
+                    Event(),
+                ),
+                {"workspace": 3},
+            )
 
-        self.assertIn("error", execute("click", {}, True, confirm, cancelled))
+    def test_consequential_policy(self):
+        from dive.authorization import requires_confirmation
 
-    def test_denial(self):
-        self.assertIn("error", execute("click", {}, True, lambda *_: False, Event()))
+        safe = Target(10, 10, "AT-SPI")
+        self.assertFalse(
+            requires_confirmation(
+                "click_target", {"target": "Settings"}, {"class": "fixture"}, safe
+            )
+        )
+        self.assertTrue(
+            requires_confirmation(
+                "click_target", {"target": "Delete item"}, {"class": "fixture"}, safe
+            )
+        )
+        self.assertTrue(
+            requires_confirmation(
+                "click_target", {"target": "OK"}, {"class": "fixture"}, safe
+            )
+        )
+        self.assertTrue(
+            requires_confirmation(
+                "click_target",
+                {"target": "Settings"},
+                {"class": "fixture"},
+                Target(10, 10, "Deixis"),
+            )
+        )
+        self.assertTrue(
+            requires_confirmation(
+                "write_text", {"text": "ordinary"}, {"sensitive_input": True}
+            )
+        )
+
+    def test_cancel_prevents_queued_actions(self):
+        from dive.planner import ACTION_TOOLS, respond
+        from types import SimpleNamespace
+
+        event = Event()
+        calls = []
+
+        def action(number):
+            calls.append(number)
+            event.set()
+            return {"workspace": number}
+
+        class Brain:
+            def stream_plan(self, *_):
+                return SimpleNamespace(
+                    content="",
+                    tool_calls=[
+                        {
+                            "id": str(n),
+                            "type": "function",
+                            "function": {
+                                "name": "workspace",
+                                "arguments": f'{{"number":"{n}"}}',
+                            },
+                        }
+                        for n in (3, 4)
+                    ],
+                )
+
+        with patch.dict(
+            ACTION_TOOLS, {"workspace": (action, ACTION_TOOLS["workspace"][1])}
+        ):
+            list(
+                respond(
+                    Brain(),
+                    [
+                        {"role": "system", "content": ""},
+                        {"role": "user", "content": "Switch workspace"},
+                    ],
+                    True,
+                    lambda *_: self.fail("unexpected confirmation"),
+                    event,
+                )
+            )
+        self.assertEqual(calls, ["3"])
 
 
 class ConfigurationTests(unittest.TestCase):
     def test_explicit_credential_override(self):
         from dive.reasoning import credential
-        with patch.dict('os.environ',{'OMARCHY_DIVE_API_KEY':'test-only'}):
-            self.assertEqual(credential(),'test-only')
+
+        with patch.dict("os.environ", {"OMARCHY_DIVE_API_KEY": "test-only"}):
+            self.assertEqual(credential(), "test-only")
 
     def test_managed_bindings_block(self):
         import importlib.util
         from pathlib import Path
-        path=Path(__file__).resolve().parents[1]/'packaging/install.py'
-        spec=importlib.util.spec_from_file_location('dive_installer',path)
-        module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
-        original='-- user binding\n'
-        text=original+'\n'+module.START+'\ncontent\n'+module.END+'\n'
-        self.assertEqual(module.remove_block(text),original)
-        with self.assertRaises(RuntimeError):module.remove_block(module.START+'\n')
+
+        path = Path(__file__).resolve().parents[1] / "packaging/install.py"
+        spec = importlib.util.spec_from_file_location("dive_installer", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        original = "-- user binding\n"
+        text = original + "\n" + module.START + "\ncontent\n" + module.END + "\n"
+        self.assertEqual(module.remove_block(text), original)
+        with self.assertRaises(RuntimeError):
+            module.remove_block(module.START + "\n")
 
 
 if __name__ == "__main__":

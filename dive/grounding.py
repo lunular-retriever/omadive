@@ -125,9 +125,7 @@ def locate(shot: Capture, target: str, *, use_ocr=True):
             json={
                 "model": "deixis-0.8b",
                 "messages": [
-                    vision_message(
-                        build_deixis_prompt(target), image, image_first=True
-                    )
+                    vision_message(build_deixis_prompt(target), image, image_first=True)
                 ],
                 "max_tokens": 128,
                 "temperature": 0,
@@ -157,3 +155,33 @@ def target_unchanged(before, after, point):
         return False
     delta = ImageChops.difference(before.image.crop(box), after.image.crop(box))
     return max(ImageStat.Stat(delta).mean) < 20
+
+
+def sensitive_focused_field(w):
+    """Inspect focused accessibility labels without taking a screenshot or returning values."""
+    from localdive.a11y.atspi import AtspiSource
+    from localdive.perception.windows import Window
+    import re
+
+    try:
+        window = Window(
+            int(w["address"], 16),
+            w.get("title", ""),
+            w.get("class", ""),
+            w["pid"],
+            tuple(w["at"] + w["size"]),
+        )
+        snapshot = AtspiSource(_WindowGeometry()).snapshot(
+            window=window, timeout_s=1.5, max_elements=200
+        )
+        return any(
+            e.focused
+            and re.search(
+                r"password|passwort|credential|secret|security code|pin code|credit card",
+                e.name + " " + e.description,
+                re.I,
+            )
+            for e in snapshot.elements
+        )
+    except (ValueError, TypeError, KeyError, OSError):
+        return False

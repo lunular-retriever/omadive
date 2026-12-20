@@ -4,7 +4,7 @@ import argparse
 import time
 
 from dive.reasoning import StrataBrain, ensure_strata
-from dive.planner import respond
+from dive.planner import respond, SYSTEM
 
 
 def main():
@@ -15,7 +15,7 @@ def main():
     parser.add_argument(
         "--action",
         action="store_true",
-        help="Enable individually confirmed desktop actions",
+        help="Enable ordinary desktop actions; consequential operations require confirmation",
     )
     parser.add_argument("text", nargs="*")
     args = parser.parse_args()
