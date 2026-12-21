@@ -49,3 +49,14 @@ The earlier M8 IDs above refer to the already delivered app-launch hotfix.
 | M8.6 | Guided sessions and action-mode behavior | Completed | M8.4 |
 | M8.7 | Progress, cancellation and continuity | Completed | M8.4 |
 | M8.8 | Representative acceptance and deployment | Deployed; partial acceptance — installed-app visual completion/manual checks open | M8.7 |
+
+## M12 — Runtime stability and reliable real-world autonomy
+
+| ID | Task | Status | Depends |
+|---|---|---|---|
+| M12.1 | Diagnose and address the latest segmentation fault | Completed; lifecycle validated | M8.8 |
+| M12.2 | Reduce unnecessary approvals through context-sensitive authorization | Completed | M12.1 |
+| M12.3 | Correct duplicate and state-dependent action behavior | Completed | M12.1 |
+| M12.4 | Improve real-world visual interaction reliability | Completed; limits documented | M12.2, M12.3 |
+| M12.5 | Add bounded execution diagnostics where necessary | Completed | |
+| M12.6 | Focused acceptance testing and deployment | Completed; deployed | M12.1–M12.5 |

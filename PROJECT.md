@@ -3,7 +3,7 @@ A fully local Omarchy assistant with text, push-to-talk, streamed replies, guida
 
 ## Acceptance
 - Floating overlay, shortcut, visible mode and activity, settings, background lifecycle.
-- Explain consequential or visually uncertain approval prompts; keep worker-to-Qt updates on the GUI thread.
+- Explain consequential approval prompts; resolve uncertain visual grounding through additional observation or clarification. Keep worker-to-Qt updates and deferred Event notification on the GUI thread.
 - In Action mode, explicit desktop commands must report the executed tool outcome; never present a no-call or failed tool as complete.
 - Authenticated reasoning against either existing quantization, bounded history/output and serialized requests. Preserve production context and native vision.
 - Native screenshot and window geometry, reliable coordinate mapping, OCR/accessibility before grounding, structured desktop operations; confirmation for consequential actions; no actions in guidance mode.
@@ -17,10 +17,12 @@ Non-goals: duplicate Qwen weights/runtime, cloud inference, arbitrary shell/root
 The pinned Localdive provider, Deixis prompt, AT-SPI adapter, Sherpa audio/speech and Qt pointer layer are reused by the `dive/` integration. A bounded streaming tool planner provides mode-aware read/write access with explicit confirmation and visual freshness checks. `dive/desktop.py` uses Hyprland IPC, grim, wtype and the project-built MIT wlrctl virtual pointer. `dive/ui.py` wraps a native floating Qt window and local user-only control socket. The grounder runs on CPU as a separate user service and the existing Strata model stays independent. The user-scoped setup installs only the assistant's launcher, bindings and services; models, runtime and Python dependencies stay under the project.
 
 ## M7 daily-use criteria
-Guidance marker is a non-focused, empty-input-region layer-shell overlay with configurable expiry. Action mode authorizes ordinary native and reliably identified GUI operations in an explicit request; consequence gate guards risky/uncertain operations, with fresh target/window checks and no duplicate retries. Structured native tools precede accessibility, OCR, grounding and generic vision. Global native press/release PTT works while hidden, has hard 30s limit, and supports auto-submit or correction. Compact themed voice/activity bar and expandable conversation panel. CPU multilingual Whisper Small INT8 improves recognition while preserving production inference and TTS.
+Guidance marker is a non-focused, empty-input-region layer-shell overlay with configurable expiry. Action mode authorizes ordinary native and reliably identified GUI operations in an explicit request; consequence gate guards risky operations, with separate semantic grounding checks, fresh target/window checks and state-aware duplicate safeguards. Structured native tools precede accessibility, OCR, grounding and generic vision. Global native press/release PTT works while hidden, has hard 30s limit, and supports auto-submit or correction. Compact themed voice/activity bar and expandable conversation panel. CPU multilingual Whisper Small INT8 improves recognition while preserving production inference and TTS.
 
 ## Context-aware M8 architecture
 
 Dive retains its existing Python runtime and one authenticated Strata reasoning loop. DesktopContext remembers the activation window, invalidates inexpensive metadata on Hyprland events, and observes current state on demand. TaskState holds the current objective, retained plan, bounded recent outcomes, approval and completion state in memory. Native calls are validated and observed; direct active-window or region images, OCR and AT-SPI support contextual reasoning and Deixis remains the coordinate grounder. The action loop applies verified adaptive output/reasoning budgets, bounded recovery and cancellation-aware subprocess execution. The existing Qt UI reports progress and delegates guidance highlights to the click-through layer surface. No new model runtime or unrestricted tool was introduced.
 
 Acceptance requires actual natural-language goal completion, including verified desktop state; a model answer or successful fixture alone does not establish general installed-app visual automation.
+
+M12 acceptance adds named media status verification, desired-state operations, complete and unique tool-call dispatch, and a bounded local redacted execution trace. Visual input delivery, screen changes and final objective verification are distinct outcomes.

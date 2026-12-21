@@ -130,6 +130,19 @@ def active_capture(shot):
     return Capture(shot.image.crop((left, top, right, bottom)), origin, size, shot.window)
 
 
+def region_capture(shot, left, top, right, bottom):
+    if not (0 <= left < right <= 1000 and 0 <= top < bottom <= 1000):
+        raise ValueError("Invalid normalized region")
+    shot = active_capture(shot)
+    width, height = shot.image.size
+    l, t, r, b = left*width//1000, top*height//1000, right*width//1000, bottom*height//1000
+    if r <= l or b <= t:
+        raise ValueError("Region too small")
+    origin = shot.to_desktop(l, t)
+    size = (round((r-l)*shot.logical_size[0]/width), round((b-t)*shot.logical_size[1]/height))
+    return Capture(shot.image.crop((l,t,r,b)), origin, size, shot.window)
+
+
 def active_image(shot):
     return active_capture(shot).image.copy()
 
@@ -447,18 +460,26 @@ def open_location(location):
 
 def window_state(address, state):
     address = resolve_window(address)
-    if state == "fullscreen":
-        code = f'hl.dsp.window.fullscreen({{mode="fullscreen",action="toggle",window="address:{address}"}})'
-    elif state == "floating":
-        code = f'hl.dsp.window.float({{action="toggle",window="address:{address}"}})'
+    def observe():
+        return next(w for w in hypr("clients") if w["address"] == address)
+    before = observe()
+    if state in {"fullscreen", "normal", "toggle_fullscreen"}:
+        key = "fullscreen"
+        desired = state == "fullscreen" or (state == "toggle_fullscreen" and not before[key])
+        command = f'hl.dsp.window.fullscreen({{mode="fullscreen",action="toggle",window="address:{address}"}})'
+    elif state in {"floating", "tiled", "toggle_floating"}:
+        key = "floating"
+        desired = state == "floating" or (state == "toggle_floating" and not before[key])
+        command = f'hl.dsp.window.float({{action="toggle",window="address:{address}"}})'
     else:
-        raise ValueError("Use fullscreen or floating")
-    dispatch(code)
-    return next(
-        {"window": address, "floating": w["floating"], "fullscreen": w["fullscreen"]}
-        for w in hypr("clients")
-        if w["address"] == address
-    )
+        raise ValueError("Use fullscreen, normal, floating, tiled or explicit toggle_fullscreen/toggle_floating")
+    delivered = bool(before[key]) != desired
+    if delivered:
+        dispatch(command)
+        wait_state(lambda: bool(observe()[key]) == desired, "Window state change")
+    after = observe()
+    return {"window": address, "floating": after["floating"], "fullscreen": after["fullscreen"],
+            "verified": bool(after[key]) == desired, "input_delivered": delivered, "already_satisfied": not delivered}
 
 
 def close_window(address):
@@ -475,16 +496,31 @@ def close_window(address):
 
 def audio(operation, percent):
     sink = "@DEFAULT_AUDIO_SINK@"
+    def observe():
+        return run("wpctl", "get-volume", sink).decode().strip()
+    if operation == "get":
+        return {"volume": observe()}
     if operation in ("set", "increase", "decrease"):
         if type(percent) is not int or not 0 <= percent <= 100:
             raise ValueError("Volume must be 0–100 percent")
+        before = observe()
+        if operation == "set" and abs(float(before.split()[1]) - percent/100) < .006:
+            return {"volume": before, "verified": True, "already_satisfied": True, "input_delivered": False}
         value = f"{percent}%" + {"set": "", "increase": "+", "decrease": "-"}[operation]
         run("wpctl", "set-volume", "-l", "1.0", sink, value)
+        after = observe()
+        verified = abs(float(after.split()[1]) - percent/100) < .006 if operation == "set" else after != before
     elif operation in ("mute", "unmute"):
-        run("wpctl", "set-mute", sink, "1" if operation == "mute" else "0")
-    elif operation != "get":
+        before = observe()
+        desired = operation == "mute"
+        if ("MUTED" in before) == desired:
+            return {"volume": before, "verified": True, "already_satisfied": True, "input_delivered": False}
+        run("wpctl", "set-mute", sink, "1" if desired else "0")
+        after = observe()
+        verified = ("MUTED" in after) == desired
+    else:
         raise ValueError("Invalid audio operation")
-    return {"volume": run("wpctl", "get-volume", sink).decode().strip()}
+    return {"volume": after, "verified": verified, "input_delivered": True}
 
 
 def audio_devices():
@@ -502,11 +538,60 @@ def audio_output(device_id):
     }
 
 
-def media(operation):
+def media_players():
+    try:
+        names = run("playerctl", "--list-all").decode().splitlines()
+    except subprocess.CalledProcessError:
+        return []
+    players = []
+    for name in names:
+        try:
+            status = run("playerctl", "--player", name, "status").decode().strip()
+        except subprocess.CalledProcessError:
+            continue
+        players.append({"player": name, "status": status})
+    return players
+
+
+def resolve_player(player):
+    players = media_players()
+    query = player.casefold().strip()
+    if query in {"", "current"}:
+        matches = players
+    else:
+        def normalized(value):
+            return re.sub(r"[^a-z0-9]", "", value.casefold())
+        query = normalized(query)
+        aliases = {query}
+        if query in {"tidal", "tidalhifi"}:
+            aliases.update({"tidal", "tidalhifi", "tidaluna"})
+        matches = [p for p in players if normalized(p["player"].split(".")[0]) in aliases
+                   or normalized(p["player"]) in aliases]
+    if len(matches) != 1:
+        raise ValueError("Intended media player unavailable or ambiguous; inspect media_players, launch the intended app if needed, or use visual fallback")
+    return matches[0]
+
+
+def media(operation, player="current"):
     if operation not in ("play", "pause", "play-pause", "next", "previous", "stop"):
         raise ValueError("Invalid media operation")
-    run("playerctl", operation)
-    return {"status": run("playerctl", "status").decode().strip()}
+    selected = resolve_player(player)
+    name, before = selected["player"], selected["status"]
+    desired = {"play": "Playing", "pause": "Paused", "stop": "Stopped"}.get(operation)
+    if operation == "play-pause":
+        desired = "Paused" if before == "Playing" else "Playing"
+        operation = "pause" if before == "Playing" else "play"
+    if before == desired or (operation == "pause" and before == "Stopped"):
+        return {"player": name, "status": before, "verified": True, "already_satisfied": True, "input_delivered": False}
+    run("playerctl", "--player", name, operation)
+    status = before
+    for _ in range(20):
+        status = run("playerctl", "--player", name, "status").decode().strip()
+        if desired is not None and status == desired:
+            return {"player": name, "status": status, "verified": True, "input_delivered": True}
+        pause(0.15)
+    return {"player": name, "status": status, "verified": False, "input_delivered": True,
+            "note": "Media command delivered; desired playback change not verified. Observe player before acting again."}
 
 
 def brightness(percent):

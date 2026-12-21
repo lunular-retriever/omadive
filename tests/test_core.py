@@ -177,7 +177,7 @@ class AuthorizationTests(unittest.TestCase):
                 "click_target", {"target": "OK"}, {"class": "fixture"}, safe
             )
         )
-        self.assertTrue(
+        self.assertFalse(
             requires_confirmation(
                 "click_target",
                 {"target": "Settings"},

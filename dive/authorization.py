@@ -3,99 +3,82 @@
 import re
 
 RISK = re.compile(
-    r"\b(delete|erase|wipe|remove|trash|format|overwrite|discard|purchase|buy|pay|checkout|transfer|send|submit|publish|install|uninstall|password|credential|secret|token|security|factory reset|löschen|senden|bezahlen|kaufen|passwort|installieren)\b",
+    r"\b(delete|erase|wipe|remove|trash|format|overwrite|discard|purchase|buy|pay|checkout|transfer|send|submit|publish|post|install|uninstall|password|credential|secret|token|security|factory reset|reset account|revoke|grant access|löschen|senden|bezahlen|kaufen|passwort|installieren)\b",
     re.I,
 )
 SENSITIVE_APP = re.compile(
     r"terminal|foot|kitty|alacritty|ghostty|password|keepass|bitwarden|bank|mail|signal|whatsapp|telegram|discord|polkit|checkout|payment|purchase|transfer|security|credential",
     re.I,
 )
-SAFE_NAV = re.compile(r"^(inbox|drafts|sent|archive|home|back|search|menu|help|view|preferences|settings|cancel)$",re.I)
-HIGH_CONSEQUENCE_CONTEXT = re.compile(r"password|keepass|bitwarden|bank|polkit|checkout|payment|purchase|transfer|security|credential",re.I)
+SAFE_NAV = re.compile(r"^(inbox|drafts|sent|archive|home|back|search|menu|help|view|preferences|settings|cancel)$", re.I)
+HIGH_CONSEQUENCE_CONTEXT = re.compile(r"password|keepass|bitwarden|bank|polkit|checkout|payment|purchase|transfer|security|credential", re.I)
+CONFIRM_CONTROL = {'ok', 'yes', 'confirm', 'accept', 'agree', 'continue', 'allow', 'authorize'}
 NATIVE = {
-    "workspace",
-    "focus",
-    "move_window",
-    "launch",
-    "open_location",
-    "window_state",
-    "arrange_window",
-    "audio",
-    "audio_output",
-    "media",
-    "brightness",
-    "lock",
-    "close_window",
+    'workspace', 'focus', 'move_window', 'launch', 'open_location', 'window_state',
+    'arrange_window', 'audio', 'audio_output', 'media', 'brightness', 'lock', 'close_window',
+}
+SAFE_KEYS = {
+    'ctrl+l', 'ctrl+t', 'ctrl+tab', 'ctrl+shift+tab', 'ctrl+a', 'ctrl+c',
+    'ctrl+f', 'ctrl+z', 'ctrl+shift+z', 'ctrl+shift+t', 'alt+left', 'alt+right',
+    'tab', 'shift+tab', 'escape', 'up', 'down', 'left', 'right', 'pageup',
+    'pagedown', 'home', 'end', 'f5', 'f11',
 }
 
 
-def requires_confirmation(name, args, window=None, point=None, request=""):
-    """Use actual operation, request and observed context; unknown input is conservative."""
-    context = " ".join(str((window or {}).get(k, "")) for k in ("class", "title"))
+def confirmation_reason(name, args, window=None, point=None, request='', evidence=None):
+    """Return a consequence category, independent of grounding confidence."""
+    context = ' '.join(str((window or {}).get(k, '')) for k in ('class', 'title'))
     if name in NATIVE:
-        return name == "close_window" and bool(
-            re.search(r"unsaved|modified|\*", context, re.I)
-        )
-    if RISK.search(request) or RISK.search(" ".join(str(v) for v in args.values())):
-        return True
-    if name == "scroll":
-        return False
-    if name in ("write_text", "shortcut") and (window or {}).get("sensitive_input"):
-        return True
-    if name == "shortcut":
-        keys = str(args.get("keys", "")).lower()
-        return bool(SENSITIVE_APP.search(context)) or keys not in {
-            "ctrl+l",
-            "ctrl+t",
-            "ctrl+tab",
-            "ctrl+shift+tab",
-            "ctrl+a",
-            "ctrl+c",
-            "ctrl+f",
-            "ctrl+z",
-            "ctrl+shift+z",
-            "ctrl+shift+t",
-            "alt+left",
-            "alt+right",
-            "tab",
-            "shift+tab",
-            "escape",
-            "up",
-            "down",
-            "left",
-            "right",
-            "pageup",
-            "pagedown",
-            "home",
-            "end",
-            "f5",
-            "f11",
-        }
-    if name == "write_text":
-        text = str(args.get("text", ""))
-        return bool(
-            SENSITIVE_APP.search(context)
-            or "\n" in text
-            or "\r" in text
-            or re.search(r"(?i)bearer\s+|-----BEGIN|(?:sk-|ghp_)[\w-]{10,}", text)
-        )
-    if name == "click_target":
-        # A matched accessibility or OCR label is evidence; the model's target alone is not.
-        return (
-            bool(HIGH_CONSEQUENCE_CONTEXT.search(context))
-            or (bool(SENSITIVE_APP.search(context)) and not SAFE_NAV.fullmatch(str(args.get("target", "")).strip()))
-            or str(args.get("target", "")).strip().casefold()
-            in {
-                "ok",
-                "yes",
-                "confirm",
-                "accept",
-                "agree",
-                "continue",
-                "allow",
-                "authorize",
-            }
-            or not point
-            or point.source not in {"AT-SPI", "OCR"}
-        )
-    return True
+        if name == 'close_window' and re.search(r'unsaved|modified|\*', context, re.I):
+            return 'unsaved_work'
+        return None
+    if name == 'scroll':
+        return None
+    # Risk-bearing objectives and actual observed labels cannot be overruled by
+    # a model's description of an operation as harmless.
+    if RISK.search(request):
+        return 'consequential_request'
+    if name in ('write_text', 'shortcut') and (window or {}).get('sensitive_input'):
+        return 'sensitive_field'
+    if name == 'shortcut':
+        if SENSITIVE_APP.search(context):
+            return 'sensitive_application'
+        keys = str(args.get('keys', '')).lower()
+        # Installed Papers registers Alt+Return for read-only Document Properties.
+        if (window or {}).get('class', '').casefold() == 'org.gnome.papers' and keys == 'alt+return':
+            return None
+        if keys not in SAFE_KEYS:
+            return 'unrecognized_shortcut'
+        return None
+    if name == 'write_text':
+        text = str(args.get('text', ''))
+        if SENSITIVE_APP.search(context):
+            return 'sensitive_application'
+        if '\n' in text or '\r' in text or re.search(r'(?i)bearer\s+|-----BEGIN|(?:sk-|ghp_)[\w-]{10,}', text):
+            return 'sensitive_or_multiline_text'
+        return None
+    if name == 'click_target':
+        target = str(args.get('target', '')).strip()
+        labels = [target, getattr(point, 'label', '') or '', str(args.get('observed_label', ''))]
+        if evidence:
+            labels.extend([evidence.get('label', ''), evidence.get('nearby', '')])
+        if any(RISK.search(label) for label in labels):
+            return 'consequential_target'
+        if HIGH_CONSEQUENCE_CONTEXT.search(context):
+            return 'sensitive_application'
+        if SENSITIVE_APP.search(context) and not SAFE_NAV.fullmatch(target):
+            return 'sensitive_application'
+        if evidence and evidence.get('effect') in {'consequential', 'unknown'}:
+            return 'potential_consequence'
+        if any(label.strip().casefold() in CONFIRM_CONTROL for label in labels):
+            # Generic dialog buttons need actual context. A verified ordinary
+            # navigation/settings dialog can proceed when independent evidence
+            # contains no risk terms.
+            if not evidence or evidence.get('effect') != 'ordinary_dialog':
+                return 'confirmation_control'
+        return None
+    return 'unclassified_operation'
+
+
+def requires_confirmation(name, args, window=None, point=None, request='', evidence=None):
+    return confirmation_reason(name, args, window, point, request, evidence) is not None

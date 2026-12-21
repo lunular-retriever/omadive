@@ -59,6 +59,8 @@ def credential():
 
 class StrataBrain(OpenAICompatBrain):
     def __init__(self):
+        self._close_lock = threading.Lock()
+        self._closed = False
         super().__init__(
             BASE_URL,
             MODEL,
@@ -82,7 +84,11 @@ class StrataBrain(OpenAICompatBrain):
         return payload
 
     def close(self):
-        self._client.close()
+        # Cancellation and the request worker may both close the same client.
+        with self._close_lock:
+            if not self._closed:
+                self._closed = True
+                self._client.close()
 
     def stream_plan(self, messages, tools, cancelled, on_text, selected=None):
         """Stream answer text and collect native function-call deltas."""
@@ -135,7 +141,11 @@ class StrataBrain(OpenAICompatBrain):
                             "function": {"name": "", "arguments": ""},
                         },
                     )
-                    entry["id"] += part.get("id") or ""
+                    fragment = part.get("id") or ""
+                    # Some compatible servers repeat the full identifier on
+                    # subsequent deltas. Preserve it; concatenate true fragments.
+                    if fragment and fragment != entry["id"]:
+                        entry["id"] += fragment
                     fn = part.get("function") or {}
                     for key in ("name", "arguments"):
                         value = fn.get(key) or ""
@@ -143,4 +153,10 @@ class StrataBrain(OpenAICompatBrain):
                         generated_chars += len(value)
         if not self.last_usage:
             self.last_usage = max(1, generated_chars // 3)
-        return BrainReply(content="".join(text), tool_calls=list(calls.values()))
+        # A truncated, cancelled or unterminated stream must never dispatch a
+        # partially assembled call, even if its JSON happens to parse.
+        complete = self.finish_reason == "tool_calls" and not cancelled.is_set()
+        assembled = [calls[index] for index in sorted(calls)] if complete else []
+        if calls and not complete and not cancelled.is_set():
+            self.finish_reason = "length"
+        return BrainReply(content="".join(text), tool_calls=assembled)

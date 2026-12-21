@@ -21,6 +21,8 @@ class Target:
     y: int
     source: str
     label: str | None = None
+    checked: bool | None = None
+    expanded: bool | None = None
 
 
 class _WindowGeometry:
@@ -58,7 +60,7 @@ def accessibility_target(shot, target):
             shot.origin[0] <= x < shot.origin[0] + shot.logical_size[0]
             and shot.origin[1] <= y < shot.origin[1] + shot.logical_size[1]
         ):
-            return Target(x, y, "AT-SPI", candidates[0].name)
+            return Target(x, y, "AT-SPI", candidates[0].name, candidates[0].checked, candidates[0].expanded)
     except (ValueError, TypeError, KeyError, OSError):
         return None
     return None
@@ -239,3 +241,27 @@ def read_ocr(shot):
                             input=data.getvalue(), stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, check=True, timeout=12)
     return result.stdout.decode(errors='replace')[:5000]
+
+
+def target_crop(shot, point, radius=100):
+    """Local detail around the proposed click, retaining desktop geometry."""
+    shot = active_capture(shot)
+    width, height = shot.image.size
+    x = round((point.x - shot.origin[0]) * width / shot.logical_size[0])
+    y = round((point.y - shot.origin[1]) * height / shot.logical_size[1])
+    box = (max(0, x-radius), max(0, y-radius), min(width, x+radius+1), min(height, y+radius+1))
+    image = shot.image.crop(box)
+    return image, (round((x-box[0])*1000/max(1,image.width)), round((y-box[1])*1000/max(1,image.height)))
+
+
+def nearby_ocr(shot, point, radius=100):
+    image, _ = target_crop(shot, point, radius)
+    data = io.BytesIO()
+    image.save(data, format='PNG')
+    try:
+        raw = subprocess.run(['tesseract', 'stdin', 'stdout', '-l', 'eng', '--psm', '11'],
+                             input=data.getvalue(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             check=True, timeout=5).stdout
+        return raw.decode(errors='replace')[:800]
+    except (OSError, subprocess.SubprocessError):
+        return ''

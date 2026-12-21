@@ -73,6 +73,8 @@ class Assistant(QWidget):
         # Workers hand plain Python data to this queue. Qt widgets and Qt
         # signal wrappers are touched only by the GUI thread.
         self.ui_events = queue.Queue()
+        self.ready_events = []
+        self.pending_confirmation = None
         self.cancelled = threading.Event()
         self.busy = False
         self.recording = False
@@ -252,6 +254,17 @@ class Assistant(QWidget):
         self.ui_events.put((name, args))
 
     def process_ui_events(self):
+        # Never connect a Qt signal to a worker-owned Python bound method.
+        # PySide attaches connection bookkeeping to its receiver, which may
+        # otherwise be freed by the worker while Qt destroys the sender.
+        now = time.monotonic()
+        pending = self.ready_events
+        self.ready_events = []
+        for deadline, event in pending:
+            if deadline <= now:
+                event.set()
+            else:
+                self.ready_events.append((deadline, event))
         handlers = {
             "text": self.append_text,
             "status": self.set_status,
@@ -368,7 +381,7 @@ class Assistant(QWidget):
         self.pointer.clear()
         self.hide()
         self.compact.hide()
-        QTimer.singleShot(150, event.set)
+        self.ready_events.append((time.monotonic() + 0.15, event))
 
     def capture_screen(self):
         ready = threading.Event()
@@ -390,7 +403,8 @@ class Assistant(QWidget):
         if self.cancelled.is_set():
             return False
         event = threading.Event()
-        request = {"name": name, "args": args, "event": event, "allowed": False}
+        request = {"name": name, "args": args, "event": event, "allowed": False,
+                   "cancelled": self.cancelled}
         if name in ("write_text", "shortcut", "click_target", "drag_targets"):
             window = desktop.hypr("activewindow")
             if not window.get("address") or window.get("class") == "omarchy-dive":
@@ -404,7 +418,7 @@ class Assistant(QWidget):
         return request["allowed"] and not self.cancelled.is_set()
 
     def ask_confirmation(self, request):
-        if self.cancelled.is_set():
+        if request["cancelled"].is_set():
             request["event"].set()
             return
         self.compact.hide()
@@ -419,22 +433,21 @@ class Assistant(QWidget):
         title.setObjectName("brand")
         layout.addWidget(title)
         summary=QLabel(request["name"].replace("_"," ").capitalize()+" requires approval.")
-        if request["name"] == "click_target":
-            source = request["args"].get("source")
-            if source == "Deixis":
-                summary.setText(
-                    "I found this target by visual grounding only; text/accessibility did not verify it. Check the target before allowing the click."
-                )
-            elif str(request["args"].get("target", "")).casefold() in {
-                "ok", "yes", "confirm", "accept", "agree", "continue", "allow", "authorize"
-            }:
-                summary.setText(
-                    "This control may confirm or authorize an operation. Check the target before allowing the click."
-                )
-            else:
-                summary.setText(
-                    "This click matched a risk-sensitive request or application. Check the target and consequence before allowing it."
-                )
+        reasons = {
+            'consequential_request': 'The requested operation may have significant consequences.',
+            'consequential_target': 'The control or nearby text indicates a consequential operation.',
+            'sensitive_application': 'The active application handles sensitive operations.',
+            'sensitive_field': 'The focused field may contain credentials or sensitive data.',
+            'confirmation_control': 'This control may authorize an operation.',
+            'potential_consequence': 'The observed control may have significant consequences.',
+            'unsaved_work': 'Closing this window may discard unsaved work.',
+            'unrecognized_shortcut': 'This shortcut may submit or change sensitive application state.',
+            'sensitive_or_multiline_text': 'This text may contain sensitive data or executable input.',
+            'unclassified_operation': 'The operation requires review.',
+        }
+        reason = request['args'].get('approval_reason')
+        if reason in reasons:
+            summary.setText(reasons[reason])
         summary.setWordWrap(True)
         layout.addWidget(summary)
         details=QPlainTextEdit()
@@ -453,10 +466,19 @@ class Assistant(QWidget):
         buttons.addWidget(allow)
         layout.addLayout(buttons)
         self.confirm_dialog = box
-        approved = box.exec() == QDialog.DialogCode.Accepted
-        self.confirm_dialog = None
+        self.pending_confirmation = request
+        box.finished.connect(self.finish_confirmation)
+        box.setWindowModality(Qt.WindowModality.ApplicationModal)
+        box.open()
+
+    def finish_confirmation(self, code):
+        box, self.confirm_dialog = self.confirm_dialog, None
+        request, self.pending_confirmation = self.pending_confirmation, None
+        box.finished.disconnect(self.finish_confirmation)
+        box.deleteLater()
+        approved = code == QDialog.DialogCode.Accepted and not request["cancelled"].is_set()
         self.pointer.clear()
-        if approved and not self.cancelled.is_set():
+        if approved:
             self.hide()
             self.status.setText("Acting")
             # Refocus the previous desktop window when entering text or keys.
@@ -466,7 +488,7 @@ class Assistant(QWidget):
                 except Exception:
                     approved = False
         request["allowed"] = approved
-        QTimer.singleShot(100, request["event"].set)
+        self.ready_events.append((time.monotonic() + 0.1, request["event"]))
 
     def append_text(self, text):
         if self.voice_request and self.busy:
@@ -566,12 +588,14 @@ class Assistant(QWidget):
                 if self.cancelled.is_set() and self.task.status == "running":
                     self.task.status = "cancelled"
                 speech_queue.put(None)
-                if self.brain:
-                    self.brain.close()
-                    self.brain = None
-                if speech_thread:
-                    speech_thread.join()
-                self.post_ui("done", result)
+                brain, self.brain = self.brain, None
+                try:
+                    if brain:
+                        brain.close()
+                finally:
+                    if speech_thread:
+                        speech_thread.join()
+                    self.post_ui("done", result)
 
         threading.Thread(target=work, daemon=True).start()
 
