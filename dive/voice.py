@@ -132,8 +132,10 @@ class Voice:
             mic.close()
 
     def take_audio(self):
-        self.close_mic()
-        audio, self.samples = self.samples, []
+        try:
+            self.close_mic()
+        finally:
+            audio, self.samples = self.samples, []
         return audio
 
     def transcribe(self, audio=None):
@@ -171,7 +173,9 @@ class Voice:
         self.speaker.speak(sentences)
 
     def stop(self):
-        self.close_conversation()
-        self.samples = []
-        if self.speaker:
-            self.speaker.stop()
+        try:
+            self.close_conversation()
+        finally:
+            self.samples = []
+            if self.speaker:
+                self.speaker.stop()

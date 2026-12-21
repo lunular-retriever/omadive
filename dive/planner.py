@@ -349,10 +349,27 @@ def _respond(
             {"target": "string"},
         ),
     )
+    guided_question = False
     if task.guidance:
         action_mode = False
+        latest = messages[-1]["content"]
+        guided_question = bool(task.guidance.instruction and (
+            informational(latest) or "?" in latest or re.match(
+                r"^(?:(?:wait|warte)[,.! ]+)?(?:what|why|which|where|how|was|warum|wie|wo|welche|erklär(?:e)?)\b", latest.strip(), re.I
+            )
+        ))
         tools = {name: entry for name, entry in tools.items() if name not in ACTION_TOOLS and name not in {"find_files", "desktop_context", "list_windows", "active_window"}}
-        tools["guide_step"] = (None, tool("guide_step", "Record the next single instruction, expected observed change, completion criteria, completed progress and uncertainty. Use status waiting, completed, unchanged, or paused (clarification needed). For automatic observations with no relevant progress use unchanged.", {"instruction":"string", "expected":"string", "completion":"string", "progress":"string", "uncertainty":"string", "status":"string"}))
+        guide_schema = tool(
+            "guide_step",
+            "Answer a user's contextual question in reply, independently of the next single instruction. Record expected observed change, completion criteria, completed progress and uncertainty. Use status waiting, completed, unchanged, or paused (clarification needed). For automatic observations with no relevant progress use unchanged.",
+            {"instruction": "string", "expected": "string", "completion": "string",
+             "progress": "string", "uncertainty": "string", "status": "string", "reply": "string"},
+        )
+        parameters = guide_schema["function"]["parameters"]
+        parameters["properties"]["reply"]["description"] = "Direct answer to the user's latest contextual question, separate from the next action. Empty for an automatic observation or a simple next step."
+        if not guided_question:
+            parameters["required"].remove("reply")
+        tools["guide_step"] = (None, guide_schema)
     if action_mode:
         tools["verify_outcome"] = (None, tool("verify_outcome", "After observing resulting application state, report whether the user objective is achieved and concrete observed evidence. Required for visual completion. Do not claim input delivery alone is success.", {"achieved": "boolean", "evidence": "string"}))
         tools["click_target"] = (
@@ -433,7 +450,9 @@ def _respond(
             return
         trace.emit("guided_observation", status="scoped")
         initial_data = {"desktop": {"active_window": active_guided}}
-        messages[0]['content'] += "\nActive continuous guidance: never execute actions. The user performs the actions; verify objective completion based on observed state even without any Dive-executed input. Observe the actual scoped application before deciding progress. Use guide_step to record the next step or verified completion. On automatic observations, if the existing step still applies, use unchanged and do not repeat it. For user follow-ups answer the question and preserve the objective unless explicitly changed. Before recording a waiting step, use locate_target for the next visible clickable control when appropriate. For a keyboard shortcut or uncertain control, explain its location without a marker. Only say highlighted when locate_target actually succeeded. Give one concise next action, using observed labels. Avoid guessing shortcuts or adding unrelated instructions after verified completion. If asked why or a follow-up, include the answer in instruction and keep the current next action."
+        messages[0]['content'] += "\nActive continuous guidance: never execute actions. The user performs the actions; verify objective completion based on observed state even without any Dive-executed input. Observe the actual scoped application before deciding progress. Use guide_step to record the next step or verified completion. On automatic observations, if the existing step still applies, use unchanged and do not repeat it. For user follow-ups answer the question and preserve the objective unless explicitly changed. Before recording a waiting step, use locate_target for the next visible clickable control when appropriate. For a keyboard shortcut or uncertain control, explain its location without a marker. Only say highlighted when locate_target actually succeeded. Give one concise next action, using observed labels. Avoid guessing shortcuts or adding unrelated instructions after verified completion. Answer contextual questions directly in the reply field and keep the next action in instruction."
+        if guided_question:
+            messages[0]["content"] += "\nThe latest user message asks a question about this walkthrough. Answer the question itself in guide_step.reply in one or two conversational sentences, before giving the next instruction. A repeated instruction alone is insufficient. Dive hides its marker during screen capture. If the user refers to the highlighted control, use guided_session.last_highlighted_control or the control named in guided_session.instruction as the reference, then inspect the current interface. A colored or accented button in the screenshot is not the previous Dive marker. If uncertain, say what is uncertain."
         initial_data["guided_session"] = task.guidance.context()
         selected = "inspect_screen"
     active = snapshot.get('active_window') or snapshot.get('activation_window') or {}
@@ -661,14 +680,18 @@ def _respond(
                         raise ValueError("Observe the current interface first")
                     if args["status"] != "unchanged" and not args["instruction"].strip():
                         raise ValueError("Provide a concise instruction or completion message")
+                    reply = args.get("reply", "").strip()
+                    if guided_question and not reply:
+                        raise ValueError("Answer the latest user question directly in reply")
                     task.guidance_update = {k: v[:1200] for k, v in args.items()}
                     result = {"recorded": True}
                     task.status = "guided"
                     trace.emit("guided_step", status=args["status"])
                     if pending_highlight and args["status"] == "waiting":
                         highlight(*pending_highlight)
-                    answer = args["instruction"].strip()
-                    if args["status"] != "unchanged" and answer:
+                    instruction = args["instruction"].strip() if args["status"] != "unchanged" else ""
+                    answer = "\n\n".join(part for part in (reply, instruction) if part)
+                    if answer:
                         if on_text:
                             on_text(answer)
                         yield answer

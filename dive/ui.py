@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 
 from PySide6.QtCore import QTimer, Qt
-from PySide6.QtGui import QTextCursor
+from PySide6.QtGui import QIcon, QTextCursor
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtWidgets import (
     QApplication,
@@ -39,7 +39,7 @@ from dive.task import TaskState, history_window
 from dive.guidance import GuidedSession, requested, sample, fingerprint
 from dive.reasoning import StrataBrain, ensure_strata
 from dive.voice import Voice
-from dive.conversation import spoken_sentences
+from dive.conversation import session_command, spoken_sentences
 
 CONFIG = (
     Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
@@ -88,6 +88,7 @@ class Assistant(QWidget):
         # signal wrappers are touched only by the GUI thread.
         self.ui_events = queue.Queue()
         self.ready_events = []
+        self.capture_hidden = False
         self.pending_confirmation = None
         self.cancelled = threading.Event()
         self.busy = False
@@ -101,6 +102,7 @@ class Assistant(QWidget):
         self.conversation_capture = False
         self.conversation_speaking = False
         self.conversation_utterance = False
+        self.conversation_reasoning = False
         self.conversation_last = 0.0
         self.conversation_resume = 0.0
         self.speech_disabled = threading.Event()
@@ -255,9 +257,12 @@ class Assistant(QWidget):
         if not self.server.listen(SOCKET):
             raise RuntimeError("Assistant control socket already in use")
         self.server.newConnection.connect(self.command)
-        self.tray = QSystemTrayIcon(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon), self
+        self.tray_idle_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon)
+        self.tray_mic_icon = QIcon.fromTheme(
+            "audio-input-microphone", self.style().standardIcon(QStyle.StandardPixmap.SP_MediaVolume)
         )
+        self.tray = QSystemTrayIcon(self.tray_idle_icon, self)
+        self.tray.setToolTip("Dive · microphone off")
         menu = QMenu()
         menu.addAction("Show / hide", self.toggle)
         menu.addAction("Start / end conversation", self.toggle_conversation)
@@ -322,16 +327,20 @@ class Assistant(QWidget):
                 event.set()
             else:
                 self.ready_events.append((deadline, event))
+        if self.conversation_capture and self.conversation_reasoning:
+            self.poll_conversation()
         handlers = {
             "text": self.append_text,
             "status": self.set_status,
             "done": self.finish,
             "capture": self.hide_for_capture,
+            "capture_done": self.capture_done,
             "restore": self.restore,
             "confirm": self.ask_confirmation,
             "point": self.show_point,
             "transcript": self.recognized,
             "guide_sample": self.guidance_sample,
+            "speech_ready": self.speech_ready,
         }
         for _ in range(100):
             try:
@@ -476,32 +485,43 @@ class Assistant(QWidget):
         if self.cancelled.is_set():
             event.set()
             return
+        self.capture_hidden = True
         self.pointer.clear()
         self.hide()
         self.compact.hide()
         self.ready_events.append((time.monotonic() + 0.15, event))
 
+    def capture_done(self, generation):
+        if generation is self.cancelled:
+            self.capture_hidden = False
+            if self.conversation_capture and not self.isVisible():
+                self.compact.show()
+
     def capture_screen(self):
         ready = threading.Event()
+        generation = self.cancelled
         self.post_ui("capture", ready)
-        deadline = time.monotonic() + 2
-        while not ready.wait(0.05):
-            if self.cancelled.is_set() or time.monotonic() >= deadline:
+        try:
+            deadline = time.monotonic() + 2
+            while not ready.wait(0.05):
+                if generation.is_set() or time.monotonic() >= deadline:
+                    raise RuntimeError("Capture cancelled")
+            if generation.is_set():
                 raise RuntimeError("Capture cancelled")
-        if self.cancelled.is_set():
-            raise RuntimeError("Capture cancelled")
-        session = self.task.guidance
-        if session:
-            active = desktop.hypr("activewindow")
-            if not session.relevant(active):
-                raise RuntimeError("Guided application is not focused")
-            with desktop.cancellable(self.cancelled):
-                shot = desktop.capture_window(active["address"], max_side=1920)
-                if desktop.hypr("activewindow").get("address") != active["address"]:
-                    raise RuntimeError("Guided application changed during capture")
-            self.guide_observation = fingerprint(shot)
-            return shot
-        return desktop.capture(max_side=1920)
+            session = self.task.guidance
+            if session:
+                active = desktop.hypr("activewindow")
+                if not session.relevant(active):
+                    raise RuntimeError("Guided application is not focused")
+                with desktop.cancellable(generation):
+                    shot = desktop.capture_window(active["address"], max_side=1920)
+                    if desktop.hypr("activewindow").get("address") != active["address"]:
+                        raise RuntimeError("Guided application changed during capture")
+                self.guide_observation = fingerprint(shot)
+                return shot
+            return desktop.capture(max_side=1920)
+        finally:
+            self.post_ui("capture_done", generation)
 
     def show_point(self, point, label):
         if not self.cancelled.is_set():
@@ -512,6 +532,7 @@ class Assistant(QWidget):
                 except Exception:
                     return
                 self.task.guidance.target = point
+                self.task.guidance.last_highlighted_control = (point.label or label)[:200]
             self.pointer.show(
                 point.x,
                 point.y,
@@ -541,8 +562,11 @@ class Assistant(QWidget):
         if request["cancelled"].is_set():
             request["event"].set()
             return
-        self.compact.hide()
-        self.status.setText("Acting · awaiting authorization")
+        if self.conversation_capture:
+            self.set_status("Acting · awaiting authorization")
+        else:
+            self.compact.hide()
+            self.status.setText("Acting · awaiting authorization")
         box = QDialog(self)
         box.setWindowTitle("Review desktop action")
         box.setFixedWidth(360)
@@ -685,12 +709,17 @@ class Assistant(QWidget):
 
     def start_request(self, text, automatic=False):
         if self.conversation and not automatic:
-            command = " ".join(re.findall(r"[\wäöüß]+", text.casefold()))
-            if command in {"stop listening", "that s all stop listening", "thats all stop listening", "please stop listening", "that is all stop listening", "end conversation", "stop conversation", "hör auf zuzuhören", "gespräch beenden"}:
-                self.cancel(preserve_guidance=True)
+            command = session_command(text)
+            if command == "end":
+                self.stop_conversation("Conversation ended")
                 return
-            if command in {"stop", "cancel", "stop doing that", "cancel the task", "stop the task", "wait", "stopp", "warte", "abbrechen"}:
+            if command == "interrupt":
+                action_in_progress = self.task.mode == "Action" and self.task.status == "cancelled"
                 self.cancel(preserve_guidance=True, preserve_conversation=True)
+                if action_in_progress:
+                    notice = "Stopped further work. Earlier changes may remain."
+                    self.append_text("\n" + notice)
+                    self.elide_preview(self.compact_response, notice)
                 return
         if self.conversation and not automatic:
             self.conversation_last = time.monotonic()
@@ -705,7 +734,6 @@ class Assistant(QWidget):
         if session and command in {"pause", "pause guidance", "stop guiding me", "end guidance", "stop", "cancel"}:
             self.guidance_control("pause" if command.startswith("pause") else "end")
             return
-        self.pause_conversation_capture()
         if not session and self.mode.currentIndex() == 0 and requested(text):
             snapshot = self.desktop_context.snapshot(refresh=True)
             window = snapshot.get("active_window") or snapshot.get("activation_window")
@@ -724,6 +752,7 @@ class Assistant(QWidget):
             self.voice_request = True
         self.busy = True
         self.cancelled = threading.Event()
+        self.conversation_reasoning = self.conversation
         self.pointer.clear()
         self.hide()
         self.output.clear()
@@ -817,7 +846,7 @@ class Assistant(QWidget):
                         self.task.guidance_update = None
                         if current is None:
                             session.status = "Away"
-                    elif update and update["status"] != "unchanged":
+                    elif update and (update["status"] != "unchanged" or (not automatic and result)):
                         self.guide_observation = current
                         if guided_point and update["status"] == "waiting":
                             self.post_ui("point", *guided_point)
@@ -833,6 +862,15 @@ class Assistant(QWidget):
                 if not self.cancelled.is_set():
                     verified_reply = result
                 if speak and not self.cancelled.is_set() and not speech_disabled.is_set() and pending:
+                    # Only the GUI owns the microphone. Wait until it has closed
+                    # capture (or cancelled this request on a detected interruption).
+                    ready = threading.Event()
+                    self.post_ui("speech_ready", self.cancelled, ready)
+                    while not ready.wait(0.05):
+                        if self.cancelled.is_set() or speech_disabled.is_set():
+                            break
+                    if self.cancelled.is_set() or speech_disabled.is_set():
+                        return
                     if guided:
                         speech_thread = threading.Thread(target=say, daemon=True)
                         speech_thread.start()
@@ -859,8 +897,19 @@ class Assistant(QWidget):
 
         threading.Thread(target=work, daemon=True).start()
 
+    def speech_ready(self, generation, ready):
+        if generation is self.cancelled and not generation.is_set():
+            if self.conversation_capture:
+                self.poll_conversation()
+            if not generation.is_set():
+                self.conversation_reasoning = False
+                self.pause_conversation_capture()
+        ready.set()
+
     def finish(self, text, verified_reply=""):
-        self.conversation_resume = time.monotonic() + 0.35
+        self.conversation_reasoning = False
+        if not self.conversation_capture:
+            self.conversation_resume = time.monotonic() + 0.35
         if self.cancelled.is_set():
             text = ""
         session = self.task.guidance
@@ -896,7 +945,8 @@ class Assistant(QWidget):
                 if self.history[-1]["role"] == "assistant":
                     self.history.append({"role": "user", "content": "The interface changed during guidance."})
                 self.history.append({"role": "assistant", "content": text})
-            self.elide_preview(self.compact_response, session.instruction)
+                self.history = history_window(self.history)
+            self.elide_preview(self.compact_response, text or session.instruction)
             self.show_compact({"Waiting": "Waiting for your action", "Paused": "Paused", "Away": "Paused · return to app", "Completed": "Guidance finished"}[session.status])
             if session.status == "Paused":
                 self.guide_timer.stop()
@@ -908,11 +958,12 @@ class Assistant(QWidget):
             self.history.append({"role": "assistant", "content": text})
         elif len(self.history) > 1 and self.history[-1]["role"] == "user":
             self.history.append({"role": "assistant", "content": verified_reply or "Task interrupted or cancelled."})
+        self.history = history_window(self.history)
         self.busy = False
         if self.cancelled.is_set() and not session:
             self.guide_observation = None
             self.task.guidance_update = None
-        if self.recording:
+        if self.recording or self.conversation_speaking:
             return
         if self.pending_transcription:
             self.begin_transcription()
@@ -929,14 +980,20 @@ class Assistant(QWidget):
             )
             if text:
                 self.elide_preview(self.compact_response, text)
+            if self.conversation_capture:
+                self.set_status("Listening")
             self.compact.show()
             self.compact_timeout.start(12000)
         else:
+            if self.conversation_capture:
+                self.set_status("Listening")
             self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
             self.restore()
 
     def cancel(self, preserve_guidance=False, preserve_conversation=False):
         self.cancelled.set()
+        self.capture_hidden = False
+        self.conversation_reasoning = False
         if not preserve_conversation:
             self.end_conversation()
         else:
@@ -962,7 +1019,8 @@ class Assistant(QWidget):
         try:
             self.voice.stop()
         except Exception as exc:
-            print(f"PTT stop error: {type(exc).__name__}", flush=True)
+            print(f"Voice stop error, exiting: {type(exc).__name__}", flush=True)
+            QApplication.quit()
         if was_recording:
             print("PTT cancelled", flush=True)
         self.pointer.clear()
@@ -981,12 +1039,13 @@ class Assistant(QWidget):
         self.conversation_button.setText("End conversation" if self.conversation else "Conversation")
         self.mute_button.setEnabled(self.conversation)
         self.mute_button.setText("Unmute mic" if self.conversation_muted else "Mute mic")
+        self.compact.setFixedWidth(460 if self.conversation else 420)
         self.compact_mute.setVisible(self.conversation)
         self.compact_mute.setText("Off" if self.conversation_muted else "Mic")
 
     def toggle_conversation(self):
         if self.conversation:
-            self.cancel(preserve_guidance=True)
+            self.stop_conversation("Conversation ended")
             return
         if self.busy or self.recording:
             return
@@ -998,6 +1057,8 @@ class Assistant(QWidget):
         self.conversation_last = time.monotonic()
         self.conversation_resume = 0
         self.voice_request = True
+        self.compact_query.clear()
+        self.compact_response.clear()
         self.update_conversation_buttons()
         self.show_compact("Starting conversation")
         print("Conversation started", flush=True)
@@ -1010,8 +1071,13 @@ class Assistant(QWidget):
             try:
                 self.voice.close_conversation()
             except Exception as exc:
-                print(f"Conversation close error: {type(exc).__name__}", flush=True)
+                self.cancelled.set()
+                self.conversation_reasoning = False
+                print(f"Conversation close error, exiting: {type(exc).__name__}", flush=True)
+                QApplication.quit()  # process exit releases the device even if close failed
+                return False
             print("Conversation microphone closed", flush=True)
+        return True
 
     def end_conversation(self):
         if not self.conversation:
@@ -1025,6 +1091,13 @@ class Assistant(QWidget):
         self.update_conversation_buttons()
         print("Conversation ended", flush=True)
 
+    def stop_conversation(self, state):
+        self.cancel(preserve_guidance=True)
+        self.set_status(state)
+        if not self.isVisible():
+            self.compact.show()
+            self.compact_timeout.start(2500)
+
     def toggle_mute(self):
         if not self.conversation or self.recording:
             return
@@ -1036,14 +1109,14 @@ class Assistant(QWidget):
         self.set_status("Microphone muted" if self.conversation_muted else "Microphone resuming")
 
     def poll_conversation(self):
-        if not self.conversation or self.busy or self.recording or self.pending_transcription:
+        if (not self.conversation or (self.busy and not self.conversation_reasoning)
+                or self.recording or self.pending_transcription):
             return
         now = time.monotonic()
         if not self.conversation_speaking and now - self.conversation_last >= self.settings["conversation_timeout"]:
-            self.cancel(preserve_guidance=True)
-            self.set_status("Conversation timed out")
+            self.stop_conversation("Conversation timed out")
             return
-        if self.conversation_muted or now < self.conversation_resume:
+        if self.conversation_muted or (not self.conversation_capture and now < self.conversation_resume):
             return
         try:
             if not self.conversation_capture:
@@ -1051,25 +1124,45 @@ class Assistant(QWidget):
                 self.conversation_capture = True
                 self.compact_timeout.stop()
                 session = self.task.guidance
-                self.set_status("Listening · waiting for your action" if session and session.status == "Waiting" else "Listening")
-                if not self.isVisible():
+                if self.busy:
+                    self.set_status("Thinking · listening")
+                else:
+                    self.set_status("Listening · waiting for your action" if session and session.status == "Waiting" else "Listening")
+                if not self.isVisible() and not self.capture_hidden:
                     self.compact.show()
                 print("Conversation microphone opened", flush=True)
-            if not self.isVisible() and not self.compact.isVisible():
+            if not self.isVisible() and not self.compact.isVisible() and not self.capture_hidden:
                 self.compact.show()
             audio = self.voice.poll_conversation()
             speaking = self.voice.endpoint.speaking
-            if speaking and not self.conversation_speaking:
+            if (speaking or audio) and not self.conversation_speaking:
                 self.conversation_speaking = True
+                if self.busy:
+                    # Prevent the old planner from submitting any further input.
+                    # Keep this microphone stream and its pre-roll until endpointing.
+                    self.cancelled.set()
+                    self.guide_timer.stop()
+                    if self.task.guidance:
+                        self.task.guidance.status = "Paused"
+                    self.pointer.clear()
+                    if self.confirm_dialog:
+                        self.confirm_dialog.reject()
+                    print("Conversation interrupted reasoning", flush=True)
                 self.set_status("User speaking")
             if audio is not None:
                 self.conversation_speaking = False
                 if audio:
                     self.conversation_last = now
-                    self.pause_conversation_capture()
+                    if not self.pause_conversation_capture():
+                        return
                     self.conversation_utterance = True
                     self.pending_audio = audio
-                    self.begin_transcription()
+                    self.conversation_reasoning = False
+                    if self.busy:
+                        self.pending_transcription = True
+                        self.set_status("Waiting for interrupted task")
+                    else:
+                        self.begin_transcription()
                 else:
                     self.set_status("Listening")
         except Exception as exc:
@@ -1081,7 +1174,8 @@ class Assistant(QWidget):
     def start_ptt(self, on_screen=False, hold_marker=None):
         if self.recording or (hold_marker is not None and not hold_marker.exists()):
             return
-        self.pause_conversation_capture()
+        if not self.pause_conversation_capture():
+            return
         self.desktop_context.remember()
         if self.task.guidance:
             self.task.guidance.status = "Paused"
@@ -1126,7 +1220,9 @@ class Assistant(QWidget):
             self.pending_audio = []
             self.pending_transcription = False
             self.set_status("Microphone capture failed")
-            print(f"PTT capture error: {type(exc).__name__}", flush=True)
+            print(f"PTT capture error, exiting: {type(exc).__name__}", flush=True)
+            self.cancelled.set()
+            QApplication.quit()
             return
         self.pending_transcription = True
         print(f"PTT released ({reason}); {duration:.2f}s; prior task pending={self.busy}", flush=True)
@@ -1136,6 +1232,7 @@ class Assistant(QWidget):
             self.begin_transcription()
 
     def begin_transcription(self):
+        self.conversation_reasoning = False
         self.pending_transcription = False
         audio, self.pending_audio = self.pending_audio, []
         self.cancelled = threading.Event()
@@ -1188,18 +1285,26 @@ class Assistant(QWidget):
     def elide_preview(self, label, text):
         label.setText(
             label.fontMetrics().elidedText(
-                " ".join(text.split()), Qt.TextElideMode.ElideRight, 245
+                " ".join(text.split()), Qt.TextElideMode.ElideRight, 225 if self.conversation else 245
             )
         )
 
     def set_status(self, state):
         self.status.setText(state)
         prefix = "Guided session" if self.task.guidance else self.mode.currentText()
-        mic = "Mic on · " if self.conversation_capture or self.recording else "Mic off · " if self.conversation else ""
-        self.compact_status.setText(f"{mic}{state[:45]}" if self.conversation else f"{prefix} · {state[:55]}")
+        microphone_on = self.conversation_capture or self.recording
+        mic = "Mic on · " if microphone_on else "Mic off · " if self.conversation else ""
+        if self.conversation or microphone_on:
+            self.compact_status.setText(self.compact_status.fontMetrics().elidedText(
+                f"{mic}{'Guide' if self.task.guidance else self.mode.currentText()} · {state[:45]}",
+                Qt.TextElideMode.ElideRight, 235 if self.conversation else 245))
+        else:
+            self.compact_status.setText(f"{prefix} · {state[:55]}")
+        self.tray.setToolTip("Dive · microphone on" if microphone_on else "Dive · microphone off")
+        self.tray.setIcon(self.tray_mic_icon if microphone_on else self.tray_idle_icon)
         if self.conversation:
             self.status.setText(f"{mic}{state[:55]}")
-        if self.busy and not self.isVisible() and not self.confirm_dialog:
+        if self.busy and not self.isVisible() and not self.confirm_dialog and not self.capture_hidden:
             self.compact.show()
 
     def update_wave(self):

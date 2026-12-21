@@ -46,6 +46,7 @@ class GuidedSession:
     uncertainty: str = ''
     completed: list = field(default_factory=list)
     target: object = None
+    last_highlighted_control: str = ""
     baseline: Observation | None = None
     candidate: Observation | None = None
     next_sample: float = 0
@@ -93,7 +94,8 @@ class GuidedSession:
     def context(self):
         return dict(objective=self.objective, instruction=self.instruction,
                     expected=self.expected, completion=self.completion,
-                    uncertainty=self.uncertainty, completed=self.completed[-8:])
+                    uncertainty=self.uncertainty, completed=self.completed[-8:],
+                    last_highlighted_control=self.last_highlighted_control)
 
 
 def sample(session, target=None):

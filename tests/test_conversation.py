@@ -1,7 +1,7 @@
 """Endpoint and spoken presentation regressions without an audio server."""
 import unittest
 import numpy as np
-from dive.conversation import Endpoint, spoken_sentences
+from dive.conversation import Endpoint, session_command, spoken_sentences
 
 
 class Detector:
@@ -40,6 +40,13 @@ class ConversationTests(unittest.TestCase):
         turns = self.feed(self.speech, 938)
         self.assertEqual(len(turns), 1)
         self.assertLessEqual(len(turns[0]) * 512, 30 * 16000 + 512)
+
+    def test_session_commands_preserve_questions(self):
+        self.assertEqual(session_command("That's all. Stop listening."), "end")
+        self.assertEqual(session_command("Gespräch beenden"), "end")
+        self.assertEqual(session_command("Stop doing that."), "interrupt")
+        self.assertIsNone(session_command("Wait, what does that option actually do?"))
+        self.assertIsNone(session_command("Stop playing music"))
 
     def test_spoken_answer_omits_markup(self):
         self.assertEqual(spoken_sentences('**Open Settings.** Then click Audio.\n```json\n{}\n```', 'en'),

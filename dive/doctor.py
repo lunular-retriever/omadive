@@ -39,7 +39,7 @@ print(
     )
     else "missing",
 )
-for model in ("tts-supertonic-3",):
+for model in ("tts-supertonic-3", "vad-silero"):
     print(model, "OK" if model_path(model, cache=CACHE) else "missing")
 
 if args.audio:

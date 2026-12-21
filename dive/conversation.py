@@ -1,6 +1,7 @@
 """Bounded local endpointing for explicitly opened conversation turns."""
 
 from collections import deque
+import re
 
 from localdive.voice.vad import WINDOW_SIZE
 
@@ -42,10 +43,31 @@ class Endpoint:
         return None
 
 
+# These are explicit session commands. Longer contextual questions continue to
+# the planner, even when they start with "wait" or mention stopping.
+END_COMMANDS = {
+    "stop listening", "that s all stop listening", "thats all stop listening",
+    "please stop listening", "okay stop listening", "that is all stop listening",
+    "end conversation", "stop conversation", "hör auf zuzuhören",
+    "bitte hör auf zuzuhören", "gespräch beenden", "beende das gespräch",
+}
+INTERRUPT_COMMANDS = {
+    "stop", "cancel", "stop doing that", "cancel the task", "stop the task",
+    "wait", "please stop", "stopp", "warte", "abbrechen",
+}
+
+
+def session_command(text):
+    command = " ".join(re.findall(r"\w+", text.casefold()))
+    if command in END_COMMANDS:
+        return "end"
+    if command in INTERRUPT_COMMANDS:
+        return "interrupt"
+    return None
+
+
 def spoken_sentences(text, language):
     """Keep the verified written answer intact and omit markup from playback."""
-    import re
-
     text = re.sub(r"```[\s\S]*?```|```[\s\S]*$", "", text)
     text = re.sub(r"\[([^]]+)\]\([^)]*\)", r"\1", text)
     text = re.sub(r"(?m)^\s*(?:#{1,6}\s+|[-*]\s+|\d+\.\s+)", "", text)

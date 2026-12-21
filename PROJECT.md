@@ -30,3 +30,7 @@ M12 acceptance adds named media status verification, desired-state operations, c
 ## M13 continuous guidance
 
 Explicit walkthrough requests start an in-memory guided session within the existing Guidance runtime. The user performs the actions. Scoped, debounced desktop observations trigger the next instruction only after actual interface changes. The session tracks expected progress, completed observations and completion criteria, supports conversational follow-ups and pause/resume/end, and clears the marker on cancellation or completion. A different application or workspace pauses observation until the user returns.
+
+## M14 natural voice interaction
+
+Explicit optional hands-free sessions reuse the single Qt controller and contextual planner. Local Silero VAD provides bounded in-memory utterance endpointing and Whisper Small handles accepted speech. The microphone listens while idle or reasoning, closes during transcription and verified reply playback, and reopens automatically. Speech onset during reasoning cancels further actions and retains task context. PTT interrupts spoken playback. Half-duplex operation is the safe fallback until acoustic echo rejection is demonstrated. Session indicators, mute, separate spoken-reply preference, timeout, cancellation and scoped guidance coordination preserve existing desktop authorization and privacy behavior.

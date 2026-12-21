@@ -60,9 +60,11 @@ class GuidanceTests(unittest.TestCase):
     def test_existing_task_keeps_guided_objective_on_followup(self):
         from dive.task import TaskState
         task = TaskState(guidance=GuidedSession('Configure audio', window()))
+        task.guidance.last_highlighted_control = 'Audio'
         task.begin('Why?', False)
         self.assertEqual(task.root_objective, 'Configure audio')
         self.assertEqual(task.context()['guidance']['objective'], 'Configure audio')
+        self.assertEqual(task.context()['guidance']['last_highlighted_control'], 'Audio')
 
     def test_unique_dialog_parent_scope(self):
         modal = {**window('0x2'), 'class': 'dialog', 'floating': True}

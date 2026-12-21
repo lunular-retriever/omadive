@@ -81,10 +81,20 @@ class Brain:
 
 voice = window.voice = FakeVoice()
 requests = []
+action_dispatched = threading.Event()
+interrupted_reasoning = threading.Event()
+queued_action = threading.Event()
 
 
 def response(brain, history, action, confirm, cancelled, capture, mark, chunk, status, **kwargs):
     requests.append(history)
+    if history[-1]["content"] == 'Staged action':
+        assert action
+        action_dispatched.set()
+        if cancelled.wait(2):
+            interrupted_reasoning.set()
+            return
+        queued_action.set()
     answer = 'Verified answer.'
     chunk(answer)
     yield answer
@@ -130,9 +140,32 @@ with patch('dive.ui.ensure_strata'), patch('dive.ui.StrataBrain', Brain), patch(
     print(f'Simulated PTT interruption/handoff: {time.monotonic() - start:.2f}s')
     assert len(requests) == 3
     voice.block_speech = False
+    window.mode.setCurrentText('Action')
+    utterance('Staged action')
+    wait_for(action_dispatched.is_set)
+    wait_for(lambda: voice.open and window.busy)
+    # Detect a new utterance while the previous task is reasoning, before TTS.
+    start = time.monotonic()
+    voice.endpoint.speaking = True
+    window.poll_conversation()
+    wait_for(interrupted_reasoning.is_set)
+    assert not queued_action.is_set() and voice.open
+    print(f'Simulated speech-onset cancellation: {time.monotonic() - start:.2f}s')
+    voice.endpoint.speaking = False
+    utterance('Stop doing that')
+    wait_for(lambda: voice.open and not window.busy)
+    assert len(requests) == 4 and not queued_action.is_set()
+    window.mode.setCurrentText('Guidance')
     session = GuidedSession('Configure setting', {'address': '0x1'})
     window.task.guidance = session
     session.status = 'Waiting'
+    hold = threading.Event()
+    window.cancelled = threading.Event()
+    window.hide_for_capture(hold)
+    window.poll_conversation()
+    assert not window.compact.isVisible()
+    window.capture_done(window.cancelled)
+    assert window.compact.isVisible()
     voice.endpoint.speaking = True
     window.poll_conversation()
     with patch.object(window, 'start_request') as start_request:
