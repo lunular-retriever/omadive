@@ -69,3 +69,7 @@ Actual authenticated Strata requests using the production Python planner and Hyp
 
 - 17 focused unit tests pass (13 existing + 4 contextual regression tests). Isolated offscreen Qt PTT interruption, repeated press, watchdog release, correction and cancel pass with temporary control socket.
 - Manual remaining checks: use real overlay/voice to ask “What am I looking at?”, guide through an installed app setting, physically click a marker and ask “Continue”; interrupt a longer task with Super+Ctrl+Escape or hold-to-talk. Verify consequential or Deixis-only approval remains explicit. Arbitrary visual app tasks depend on accessible labels/grounding, and physical microphone/keyboard interaction was not exercised in this milestone.
+
+- Final live smoke with activation metadata delivered through the tool protocol: workspace 3 verified, two-stage settings fixture again checked Large text successfully after observing intermediate state.
+- Additional installed Papers test permitted only the initial harmless Deixis-only menu target through a test callback; the subsequent uncertain “More options” click required review and was denied. Properties completion was not observed. This preserves application authorization behavior.
+- Deployment: existing Dive user service restarted; user control socket present, service running with no restarts, Strata and Deixis readiness HTTP 200. Deixis was briefly 503 during startup and reached 200. Existing inference settings untouched.

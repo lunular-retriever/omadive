@@ -48,4 +48,4 @@ The earlier M8 IDs above refer to the already delivered app-launch hotfix.
 | M8.5 | Contextual vision and structured tools | Completed | M8.2 |
 | M8.6 | Guided sessions and action-mode behavior | Completed | M8.4 |
 | M8.7 | Progress, cancellation and continuity | Completed | M8.4 |
-| M8.8 | Representative acceptance and deployment | In progress — installed-app visual coverage limited | M8.7 |
+| M8.8 | Representative acceptance and deployment | Deployed; partial acceptance — installed-app visual completion/manual checks open | M8.7 |

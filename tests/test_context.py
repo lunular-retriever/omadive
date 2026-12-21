@@ -7,7 +7,7 @@ from PIL import Image
 from dive.context import DesktopContext
 from dive.desktop import Capture, active_capture
 from dive.grounding import locate, Target
-from dive.planner import initial_tool
+from dive.planner import initial_tool, informational
 from dive.task import TaskState, budget_for, SIMPLE, ORDINARY
 
 
@@ -25,6 +25,8 @@ class ContextTests(unittest.TestCase):
         request = "open calculator and move it to workspace 4"
         self.assertIsNone(initial_tool(request, True))
         self.assertEqual(budget_for(request, None), ORDINARY)
+        self.assertTrue(informational("What am I looking at?"))
+        self.assertFalse(informational("What is my latest PDF? Open it."))
 
     def test_active_crop_and_role_suffix(self):
         shot = Capture(Image.new("RGB", (1000, 800)), (0, 0), (2000, 1600),

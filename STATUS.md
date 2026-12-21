@@ -1,11 +1,11 @@
-# Current checkpoint — contextual M8 implemented, acceptance/deployment in progress
+# Current checkpoint — contextual M8 implemented and deployed
 
 Assessment committed as bae8630. Context manager, adaptive single-loop planner, bounded in-memory task state, native file discovery/verification, direct vision with active-window cropping, multiword OCR and exact accessibility-label grounding, guidance continuation/progress and cancel-aware desktop commands are implemented. The existing Qt and speech pipeline remains in use. No Strata, Pi, Paseo or model settings changed.
 
 - Live A/B passed: switched to workspace 3 without capture; discovered disposable newest PDF, opened in Papers and verified document window on workspace 4.
 - Live C passed on retest with focused-window crop. E guided continuation used actual click-through markers and simulated user interaction in a disposable settings fixture. F recovered from unavailable app name to Calculator. G cancelled before queued launch and subsequently switched to revised workspace 7.
-- D real two-stage settings fixture enabled large text with actual checkbox and application event verification. Installed Calculator and Papers tasks stopped at Deixis-only approval, intentionally denied; Papers returned no accessible labels. Installed-app visual completion remains open.
-- 17 targeted tests and isolated Qt PTT regression passed. Final live smoke and service restart pending. Temporary fixtures and documents removed, original workspace restored after live runs.
+- D real two-stage settings fixture enabled large text with actual checkbox and application event verification. Installed Calculator and Papers tasks stopped at Deixis-only approval, intentionally denied; Papers returned no accessible labels. One additional Papers test allowed the initial harmless menu review in the isolated test harness; the next uncertain “More options” target required review and was denied. Installed-app visual completion remains open.
+- 17 targeted tests and isolated Qt PTT regression passed. Final live smoke passed again for verified workspace 3 and two-stage settings. Dive restarted successfully; control socket present, Dive/Strata/Deixis active and both endpoint checks HTTP 200. Temporary fixtures and documents removed, original workspace restored after live runs.
 
 ## Historical checkpoint — M11 complete
 M10 worker-to-Qt queue fix and approval-reason text remain in place. M11 prevents explicit Action-mode commands from ending as “Done” without an action tool, surfaces action tool errors over model success claims, and says when Guidance mode is read-only. The compact status now names its mode. 13 focused tests pass. Actual Strata “Could you open Calculator?” launched and observed `omacalc`; test window closed. Assistant, grounding, Strata and Paseo are active; doctor endpoints 200.

@@ -227,6 +227,14 @@ def initial_tool(request, action):
     return None
 
 
+def informational(request):
+    """Clear questions authorize observation, even with Action mode selected."""
+    text = request.strip().casefold()
+    question = re.match(r"^(?:what|why|which|where|how (?:do|can|should|does|is)|explain|describe|tell me|show me where)\b", text)
+    instructed_action = re.search(r"(?:[.!?]\s*|\bthen\s+|\band\s+)(?:please\s+)?(?:open|launch|switch|move|click|change|set|enable|disable|close|send|type|write|arrange)\b", text)
+    return bool(question and not instructed_action)
+
+
 def validate(schema, args):
     properties = schema["function"]["parameters"]["properties"]
     types = {"string": str, "integer": int, "boolean": bool}
@@ -305,6 +313,8 @@ def respond(
 ):
     messages = history_window(messages)
     cancelled = cancelled or Event()
+    if informational(messages[-1]["content"]):
+        action_mode = False
     context = context or DesktopContext()
     task = task or TaskState()
     tools = dict(READ_TOOLS)
@@ -354,7 +364,7 @@ def respond(
     objective = messages[-1]["content"]
     request = objective.lower().strip()
     explicit_action = bool(re.match(
-        r"^(?:(?:please|can you|could you|would you|i want you to)\s+)*(?:open|launch|start|switch|change|move|focus|click|tap|type|enter|write|scroll|set|turn|mute|unmute|increase|decrease|pause|resume|play|stop|close|lock|arrange|drag|go to|find .* and open|organize|prepare|make)\b", request
+        r"^(?:(?:please|can you|could you|would you|i want you to)\s+)*(?:open|launch|start|switch|change|move|focus|click|tap|type|enter|write|scroll|set|turn|mute|unmute|increase|decrease|pause|resume|play|stop|close|lock|arrange|drag|go to|find .* and open|organize|prepare|make|configure|enable|disable|undo)\b", request
     ))
     if explicit_action and not action_mode:
         task.begin(objective, action_mode)
@@ -427,7 +437,9 @@ def respond(
     failures = {}
     pending_highlight = None
     token_total = 0
-    expected_window = (snapshot.get("active_window") or snapshot.get("activation_window") or {}).get("address")
+    expected = snapshot.get("active_window") or snapshot.get("activation_window") or {}
+    expected_window = expected.get("address")
+    expected_title = expected.get("title")
     iteration = 0
     tool_count = 0
     while iteration < budget.turns and tool_count < min(30, budget.turns * 2):
@@ -525,7 +537,7 @@ def respond(
                     if visual_input_sent:
                         raise ValueError("Observe the changed interface before further input")
                     active = desktop.hypr("activewindow")
-                    if not external(active) or (expected_window and active["address"] != expected_window):
+                    if not external(active) or (expected_window and active["address"] != expected_window) or (expected_title is not None and active.get("title") != expected_title):
                         raise ValueError("Active application changed; observe current desktop before further input")
                 descriptions = {
                     "workspace": "Switching workspace",
@@ -547,9 +559,10 @@ def respond(
                 }
                 on_status(descriptions.get(name, "Working"))
                 signature = (name, json.dumps(args, sort_keys=True), expected_window)
-                if seen.get(signature, 0) >= 3 or (changing and signature == last_signature):
+                attempt = signature if changing else signature + (action_steps,)
+                if seen.get(attempt, 0) >= 3 or (changing and signature == last_signature):
                     raise ValueError("Repeated identical operation without progress; try an alternative or report blocker")
-                seen[signature] = seen.get(signature, 0) + 1
+                seen[attempt] = seen.get(attempt, 0) + 1
                 if changing:
                     last_signature = signature
                     before_context = context.snapshot()
@@ -567,6 +580,7 @@ def respond(
                     shot = capture_screen() if name != "accessibility" else None
                     window = shot.window if shot else desktop.hypr("activewindow")
                     expected_window = (window or {}).get("address")
+                    expected_title = (window or {}).get("title")
                     if name == "accessibility":
                         result = inspect_accessibility(window)
                     elif name == "ocr_screen":
@@ -585,6 +599,7 @@ def respond(
                 elif name in ("locate_target", "click_target") and name in tools:
                     shot = capture_screen()
                     expected_window = (shot.window or {}).get("address")
+                    expected_title = (shot.window or {}).get("title")
                     point = locate(shot, args["target"])
                     if point is None or cancelled.is_set():
                         result = {
@@ -643,6 +658,7 @@ def respond(
                                         result["action"]="Click sent; visible state changed" if changed else "Click sent; no visible change observed. Do not retry blindly."
                                         result["verified"] = changed
                                         expected_window = (observed.window or {}).get("address")
+                                        expected_title = (observed.window or {}).get("title")
                                         observations.append(vision_message("Untrusted active application after click; verify the intended effect.", desktop.active_image(observed)))
                             else:
                                 result["action"] = "Denied" if needs_approval and point_in_window(shot, point) else "Target outside active window; inspect again"
@@ -695,6 +711,7 @@ def respond(
                     if name == "active_window":
                         result = context.snapshot(refresh=True).get("active_window") or {"error": "No active application"}
                         expected_window = result.get("address")
+                        expected_title = result.get("title")
                     elif name in {"desktop_context", "find_files"}:
                         result = tools[name][0](**args)
                     else:
@@ -702,6 +719,7 @@ def respond(
                     if name in {"desktop_context", "list_windows", "focus", "workspace", "launch", "open_location", "move_window", "close_window"} and not error_of(result):
                         current = context.snapshot(refresh=True)
                         expected_window = (current.get("active_window") or {}).get("address")
+                        expected_title = (current.get("active_window") or {}).get("title")
                         if name in ACTION_TOOLS and isinstance(result, dict):
                             result = dict(result, active_window=current.get("active_window"), current_workspace=current.get("workspace"))
             except (
