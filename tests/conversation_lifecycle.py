@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 runtime = tempfile.TemporaryDirectory(prefix='dive-conversation-')
 os.environ['XDG_RUNTIME_DIR'] = runtime.name
+os.environ['XDG_CONFIG_HOME'] = str(Path(runtime.name, 'config'))
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 from PySide6.QtWidgets import QApplication
 from dive.ui import Assistant

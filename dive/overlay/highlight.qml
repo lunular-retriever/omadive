@@ -25,14 +25,14 @@ ShellRoot {
                 x: Number(Quickshell.env("DIVE_GUIDE_X"))
                 y: Number(Quickshell.env("DIVE_GUIDE_Y"))
                 width: Number(Quickshell.env("DIVE_GUIDE_WIDTH"))
-                height: Math.min(Number(Quickshell.env("DIVE_GUIDE_HEIGHT")), instruction.implicitHeight + 44)
+                height: instruction.implicitHeight + 44
                 radius: 16
                 color: Quickshell.env("DIVE_GUIDE_BG") || "#20242c"
                 border.width: 1
                 border.color: Quickshell.env("DIVE_HIGHLIGHT_COLOR") || "#7dd3fc"
                 Text {
                     anchors { left: parent.left; top: parent.top; margins: 14 }
-                    text: "DIVE  ·  YOUR TURN"
+                    text: Quickshell.env("DIVE_GUIDE_HEADER") || "DIVE"
                     font.pixelSize: 11
                     font.weight: Font.DemiBold
                     color: Quickshell.env("DIVE_HIGHLIGHT_COLOR") || "#7dd3fc"
@@ -48,6 +48,7 @@ ShellRoot {
                 }
             }
             Rectangle {
+                visible: Quickshell.env("DIVE_GUIDE_MARKER") !== "0"
                 x: root.px - 24; y: root.py - 24
                 width: 48; height: 48; radius: 24
                 color: "transparent"; border.width: 3; border.color: Quickshell.env("DIVE_HIGHLIGHT_COLOR") || "#7dd3fc"

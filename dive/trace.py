@@ -15,7 +15,7 @@ ENUMS = {
     'state': {'fullscreen', 'floating', 'normal', 'tiled'},
     'player': {'tidal', 'tidal-hifi', 'tidal hi-fi', 'spotify', 'firefox', 'chromium'},
     'number': {'next', 'previous'},
-    'keys': {'alt+return', 'ctrl+f', 'ctrl+l', 'ctrl+t', 'escape', 'tab', 'up', 'down', 'left', 'right'},
+    'keys': {'alt+return', 'ctrl+f', 'ctrl+l', 'ctrl+t', 'escape', 'tab', 'up', 'down', 'left', 'right', 'return', 'enter', 'kp_enter', 'pageup', 'pagedown', 'home', 'end', 'ctrl+comma', 'ctrl+f10', 'f10', 'menu', 'alt+d', 'alt+f', 'ctrl+shift+b'},
     'target': {'settings', 'menu', 'play', 'pause', 'stop', 'next', 'previous', 'search', 'back', 'cancel', 'ok', 'close', 'large text', 'document properties', 'more options', 'sidebar'},
     'desktop_id': {'calculator', 'omacalc', 'omacalc.desktop', 'papers', 'org.gnome.papers', 'org.gnome.papers.desktop', 'tidal', 'tidal-hifi', 'tidal-hifi.desktop'},
 }

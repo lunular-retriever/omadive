@@ -11,7 +11,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -152,6 +152,18 @@ def region_capture(shot, left, top, right, bottom):
     return Capture(shot.image.crop((l,t,r,b)), origin, size, shot.window)
 
 
+def grounding_region(shot, left, top, right, bottom):
+    """Keep enough surrounding native pixels for tiny-control grounding."""
+    if not (0 <= left < right <= 1000 and 0 <= top < bottom <= 1000):
+        raise ValueError("Invalid normalized region")
+    window = active_capture(shot)
+    width, height = window.image.size
+    horizontal = max(0, round((min(200, width) * 1000 / width - (right-left)) / 2))
+    vertical = max(0, round((min(120, height) * 1000 / height - (bottom-top)) / 2))
+    return region_capture(window, max(0, left-horizontal), max(0, top-vertical),
+                          min(1000, right+horizontal), min(1000, bottom+vertical))
+
+
 def active_image(shot):
     return active_capture(shot).image.copy()
 
@@ -211,7 +223,10 @@ def shortcut(keys):
     args = [argument for mod in selected for argument in ("-M", mod)]
     key = {"enter": "Return", "return": "Return", "escape": "Escape", "tab": "Tab",
            "up": "Up", "down": "Down", "left": "Left", "right": "Right",
-           "pageup": "Page_Up", "pagedown": "Page_Down", "home": "Home", "end": "End"}.get(parts[-1].casefold(), parts[-1])
+           "pageup": "Page_Up", "pagedown": "Page_Down", "home": "Home", "end": "End",
+           "backspace": "BackSpace", "delete": "Delete", "menu": "Menu" }.get(parts[-1].casefold(), parts[-1])
+    if re.fullmatch(r"f[1-9][0-9]?", key, re.I):
+        key = key.upper()
     args += ["-k", key]
     args += [argument for mod in reversed(selected) for argument in ("-m", mod)]
     run("wtype", *args)
@@ -253,6 +268,11 @@ def overlaps(first, second):
     return x < a+c and a < x+w and y < b+d and b < y+h
 
 
+def monitor_geometry_fields(monitor):
+    return tuple(monitor.get(k) for k in ("x", "y", "width", "height", "scale", "transform",
+                                           "activeWorkspace", "specialWorkspace"))
+
+
 def capture_window(address, max_side=None):
     address = resolve_window(address)
     items = windows()
@@ -261,20 +281,39 @@ def capture_window(address, max_side=None):
     if not window or not visible_window(window, monitors):
         raise ValueError("Window is on an invisible workspace or minimized")
     active = hypr("activewindow")
-    # Hyprland clients does not guarantee stacking order. Reject ambiguous
-    # overlapping windows instead of attributing another application's pixels.
-    if active.get("address") != address and any(
-        w["address"] != address and visible_window(w, monitors) and overlaps(window, w)
-        for w in items
-    ):
-        raise ValueError("Window overlaps another visible application; its contents may be occluded")
     monitor = next(m for m in monitors if m["id"] == window["monitor"])
     shot = capture(monitor_name=monitor["name"])
-    shot = Capture(shot.image, shot.origin, shot.logical_size, window)
-    current = next((w for w in windows() if w["address"] == address), None)
-    if current != window:
-        raise RuntimeError("Window changed during capture; observe again")
-    shot = active_capture(shot)
+    current_items = windows()
+    current = next((w for w in current_items if w["address"] == address), None)
+    current_monitors = hypr("monitors")
+    observed_monitor = next((m for m in current_monitors if m["id"] == monitor["id"]), None)
+    if (current != window or not observed_monitor or not visible_window(current, current_monitors)
+            or monitor_geometry_fields(monitor) != monitor_geometry_fields(observed_monitor)):
+        raise RuntimeError("Window or monitor changed during capture; observe again")
+    shot = active_capture(Capture(shot.image, shot.origin, shot.logical_size, window))
+    # Hyprland clients does not report a guaranteed stacking order. For an
+    # unfocused target, mask intersections with other visible windows rather
+    # than misattribute their pixels. Retain the unambiguous visible regions.
+    if active.get("address") != address or hypr("activewindow").get("address") != address:
+        occluders = [w for w in items + current_items if w["address"] != address
+                     and visible_window(w, current_monitors) and overlaps(window, w)]
+        if occluders:
+            mask = Image.new("L", shot.image.size, 255)
+            draw = ImageDraw.Draw(mask)
+            sx, sy = shot.origin
+            sw, sh = shot.logical_size
+            iw, ih = shot.image.size
+            for other in occluders:
+                x, y = other["at"]
+                width, height = other["size"]
+                draw.rectangle((round((x-sx)*iw/sw), round((y-sy)*ih/sh),
+                                round((x+width-sx)*iw/sw), round((y+height-sy)*ih/sh)), fill=0)
+            if not mask.getbbox():
+                raise ValueError("Window is occluded by another visible application")
+            image = Image.new("RGB", shot.image.size, "#424242")
+            image.paste(shot.image, mask=mask)
+            shot = Capture(image, shot.origin, shot.logical_size, dict(window, overlap_masked=True))
+
     if max_side:
         shot.image.thumbnail((max_side, max_side))
     return shot
@@ -432,7 +471,16 @@ def resolve_application(name):
 def launch(desktop_id):
     if not isinstance(desktop_id, str):
         raise ValueError("Application name required")
-    key, entry = resolve_application(desktop_id)
+    try:
+        key, entry = resolve_application(desktop_id)
+    except ValueError as exc:
+        try:
+            address = resolve_window(desktop_id)
+        except ValueError:
+            raise exc
+        focused = focus(address)
+        return {"success": True, "launched": desktop_id, "window": address,
+                "workspace": current_workspace(), "verified": focused["verified"], "already_satisfied": True}
     app_name = entry["name"]
     identifier = key.removesuffix(".desktop")
     aliases = application_aliases(key, entry)
@@ -674,6 +722,11 @@ def media(operation, player="current"):
     for _ in range(20):
         status = run("playerctl", "--player", name, "status").decode().strip()
         if desired is not None and status == desired:
+            if desired == "Playing":
+                pause(.6)
+                status = run("playerctl", "--player", name, "status").decode().strip()
+                if status != desired:
+                    continue
             return {"player": name, "status": status, "verified": True, "input_delivered": True}
         pause(0.15)
     return {"player": name, "status": status, "verified": False, "input_delivered": True,

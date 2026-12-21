@@ -8,7 +8,7 @@ from dataclasses import dataclass
 import subprocess
 
 import httpx
-from PIL import ImageChops, ImageStat
+from PIL import Image, ImageChops, ImageStat
 from localdive.grounding.deixis import build_deixis_prompt
 from localdive.providers.openai_compat import vision_message
 
@@ -24,6 +24,7 @@ class Target:
     label: str | None = None
     checked: bool | None = None
     expanded: bool | None = None
+    role: str | None = None
 
 
 class _WindowGeometry:
@@ -47,27 +48,37 @@ def accessibility_target(shot, target):
             tuple(w["at"] + w["size"]),
         )
         snapshot = AtspiSource(_WindowGeometry()).snapshot(
-            window=window, timeout_s=1.5, max_elements=200
+            window=window, timeout_s=2, max_elements=400
         )
-        candidates = [
-            e
-            for e in snapshot.elements
-            if e.enabled and e.visible and e.name.casefold() == target.casefold()
+
+        def within(element):
+            x, y = element.center
+            return (shot.origin[0] <= x < shot.origin[0] + shot.logical_size[0]
+                    and shot.origin[1] <= y < shot.origin[1] + shot.logical_size[1])
+
+        interactive = [
+            e for e in snapshot.elements if e.enabled and e.visible and within(e)
+            and e.role != "text" and (e.role != "other" or e.checked is not None or e.expanded is not None)
         ]
+        candidates = [e for e in interactive if e.name.casefold() == target.casefold()]
+        if not candidates and re.search(r"\b(hamburger|main menu|application menu|menu button|three.line|three horizontal line)\b", target, re.I):
+            menu_names = {"more actions", "menu", "main menu", "application menu", "more options"}
+            candidates = [e for e in interactive if e.name.casefold() in menu_names]
         if len(candidates) != 1:
             return None
-        x, y = candidates[0].center
-        if (
-            shot.origin[0] <= x < shot.origin[0] + shot.logical_size[0]
-            and shot.origin[1] <= y < shot.origin[1] + shot.logical_size[1]
-        ):
-            return Target(x, y, "AT-SPI", candidates[0].name, candidates[0].checked, candidates[0].expanded)
+        e = candidates[0]
+        return Target(*e.center, "AT-SPI", e.name, e.checked, e.expanded, e.role)
     except (ValueError, TypeError, KeyError, OSError):
         return None
     return None
 
 
 def ocr_target(shot, target):
+    # Tesseract reads small desktop fonts much better after modest scaling.
+    # Retain the logical geometry so matched text still maps to desktop pixels.
+    if max(shot.image.size) <= 1600:
+        image = shot.image.resize((shot.image.width * 2, shot.image.height * 2), Image.Resampling.LANCZOS)
+        shot = Capture(image, shot.origin, shot.logical_size, shot.window)
     data = io.BytesIO()
     shot.image.save(data, format="PNG")
     result = subprocess.run(
@@ -135,7 +146,7 @@ def locate(shot: Capture, target: str, *, use_ocr=True, cancelled=None):
         # exact label. Only strip standard role suffixes, never guess a label
         # from arbitrary descriptions such as "the button below Settings".
         match = re.fullmatch(
-            r"(?:the )?(.+?)\s+(?:button|label|checkbox|toggle(?:/control)?|control|menu item|tab)(?:\s+(?:at|in|on|near|of)\b.*)?",
+            r"(?:the )?(.+?)\s+(?:button|label|checkbox|switch|toggle(?:/control)?|control|menu item|tab)(?:\s+(?:at|in|on|near|of)\b.*)?",
             exact, re.I,
         )
         candidates = [exact]
@@ -232,21 +243,46 @@ def inspect_accessibility(w):
 
     window = Window(int(w['address'], 16), w.get('title', ''), w.get('class', ''),
                     w['pid'], tuple(w['at'] + w['size']))
-    snapshot = AtspiSource(_WindowGeometry()).snapshot(window=window, timeout_s=1.5, max_elements=160)
+    snapshot = AtspiSource(_WindowGeometry()).snapshot(window=window, timeout_s=2, max_elements=400)
+    visible = [e for e in snapshot.elements if e.visible and e.name]
+    # Dense settings panels often put toolbars and menus after hundreds of
+    # individual sliders. Surface focused/menu/navigation controls first.
+    visible.sort(key=lambda e: (
+        not e.focused,
+        not bool(re.search(r"menu|action|option|preference|setting|style|theme|spectrum", e.name, re.I)),
+        e.role == "text",
+    ))
     return {'window': w['address'], 'elements': [
         {'role': e.role, 'name': e.name[:180], 'enabled': e.enabled,
          'focused': e.focused, 'checked': e.checked, 'selected': e.selected,
-         'expanded': e.expanded}
-        for e in snapshot.elements if e.visible and e.name][:80], 'note': snapshot.note}
+         'expanded': e.expanded, 'bounds': list(e.box)}
+        for e in visible[:100]], 'note': snapshot.note,
+        'visible_count': len(visible)}
+
 
 
 def read_ocr(shot):
     data = io.BytesIO()
-    active_capture(shot).image.save(data, format='PNG')
+    image = active_capture(shot).image
+    if max(image.size) <= 1600:
+        image = image.resize((image.width * 2, image.height * 2), Image.Resampling.LANCZOS)
+    image.save(data, format='PNG')
     result = subprocess.run(['tesseract', 'stdin', 'stdout', '-l', 'eng', '--psm', '11'],
                             input=data.getvalue(), stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, check=True, timeout=12)
     return result.stdout.decode(errors='replace')[:5000]
+
+
+def detail_capture(shot, point, radius=140):
+    shot = active_capture(shot)
+    width, height = shot.image.size
+    x = round((point.x - shot.origin[0]) * width / shot.logical_size[0])
+    y = round((point.y - shot.origin[1]) * height / shot.logical_size[1])
+    left, top = max(0, x-radius), max(0, y-radius)
+    right, bottom = min(width, x+radius+1), min(height, y+radius+1)
+    origin = shot.to_desktop(left, top)
+    size = (round((right-left)*shot.logical_size[0]/width), round((bottom-top)*shot.logical_size[1]/height))
+    return Capture(shot.image.crop((left, top, right, bottom)), origin, size, shot.window)
 
 
 def target_crop(shot, point, radius=100):

@@ -1,10 +1,11 @@
 """Regressions for actual M15 failures."""
 import unittest
 from unittest.mock import patch
+from types import SimpleNamespace
 from PIL import Image
 from dive import desktop
 from dive.authorization import confirmation_reason
-from dive.grounding import parse_point
+from dive.grounding import parse_point, accessibility_target, inspect_accessibility
 
 
 class M15Tests(unittest.TestCase):
@@ -23,6 +24,10 @@ class M15Tests(unittest.TestCase):
                 desktop.capture_window("0x2")
             right["workspace"] = {"id": 4}
             left["size"] = [1100, 800]
+            partial = desktop.capture_window("0x2")
+            self.assertTrue(partial.window["overlap_masked"])
+            self.assertEqual(partial.image.getpixel((10, 10)), (66, 66, 66))
+            left["size"] = [2000, 800]
             with self.assertRaisesRegex(ValueError, "occluded"):
                 desktop.capture_window("0x2")
 
@@ -41,3 +46,18 @@ class M15Tests(unittest.TestCase):
             self.assertEqual(desktop.resolve_application("Tidal")[0], "tidal-hifi.desktop")
             self.assertEqual(desktop.resolve_application("file manager")[0], "folio.desktop")
             self.assertEqual(desktop.resolve_application("Folio")[0], "folio.desktop")
+
+    def test_dense_qml_menu_is_actionable(self):
+        window = {"address": "0x1", "class": "app", "title": "Preferences", "pid": 42, "at": [0, 0], "size": [1000, 800]}
+        controls = [SimpleNamespace(role="slider", name=f"Level {i}", visible=True, enabled=True,
+                     focused=False, checked=None, selected=None, expanded=None, box=(0, 100, 30, 30),
+                     center=(15, 115)) for i in range(256)]
+        controls.append(SimpleNamespace(role="other", name="More Actions", visible=True, enabled=True,
+                        focused=False, checked=False, selected=None, expanded=None,
+                        box=(945, 5, 30, 30), center=(960, 20)))
+        shot = desktop.Capture(Image.new("RGB", (1000, 800)), (0, 0), (1000, 800), window)
+        with patch("localdive.a11y.atspi.AtspiSource.snapshot", return_value=SimpleNamespace(elements=controls, note="")) as snapshot:
+            target = accessibility_target(shot, "hamburger menu button")
+            self.assertEqual((target.x, target.y, target.label), (960, 20, "More Actions"))
+            self.assertEqual(snapshot.call_args.kwargs["max_elements"], 400)
+            self.assertEqual(inspect_accessibility(window)["elements"][0]["name"], "More Actions")

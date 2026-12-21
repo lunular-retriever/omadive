@@ -144,3 +144,14 @@ Guided sessions remain read-only and use the same scoped observer. Speech onset 
 3. While Dive speaks, physically hold Super+Ctrl+Alt+V, interrupt with “Wait, what do you mean?”, and release. Verify speech stops promptly, a new turn is understood, and capture resumes. Hands-free acoustic interruption during playback is currently unavailable.
 4. Check ordinary background sound and media at your actual listening volume. Mute the microphone when needed. Verify Dive's own playback does not produce a new transcript.
 5. Mute/unmute, say “Stop listening”, start again, press Super+Ctrl+Escape, and verify microphone indication and capture close. Try a short inactivity timeout in Settings. Then verify ordinary hidden hold-to-talk still works with the session ended.
+
+## M15 daily-use acceptance
+
+The assistant can inspect an unfocused visible application in Guidance mode. Try “What files are visible in the file browser on the right?”, “Compare these two windows”, or “What is happening on my screen?” A partially overlapped window may have uncertain regions masked, and an invisible or entirely occluded window cannot be read. Focus remains where it was for observation.
+
+- In Action mode, try “Play music in Tidal”, a Calculator calculation, and opening an explicit URL in Firefox. Named installed apps and native URL navigation are preferred.
+- In Guidance mode with **Speak replies** unchecked, try “Walk me through calculating 7 plus 5 in Calculator.” Follow the readable bubble near the highlighted control. Use repeat, pause/resume, or the stop control, and Super+Ctrl+Escape to cancel.
+- Ordinary short answers appear in a click-through desktop bubble, and longer answers remain in the expanded conversation. The compact bar includes the expand control.
+- On actual test runs, the EasyEffects menu benefited from accessibility recovery and the Style row from enlarged OCR. Some small visual/state controls remain difficult, especially when an application exposes incomplete accessibility context. One EasyEffects reverse-toggle request still stalled and the original saved setting was restored directly. The new implementation has not received fresh human usability ratings.
+
+See TESTS.md for measured real-app outcomes, resource observations and the remaining physical/multi-monitor acceptance checks. Synthetic-text live desktop previews are under the ignored `artifacts/screenshots/m15/` directory.

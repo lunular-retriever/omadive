@@ -10,7 +10,7 @@ import time
 import tomllib
 from pathlib import Path
 
-from PySide6.QtCore import QTimer, Qt
+from PySide6.QtCore import QTimer, Qt, QRect
 from PySide6.QtGui import QIcon, QTextCursor
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtWidgets import (
@@ -64,7 +64,7 @@ class Assistant(QWidget):
         super().__init__()
         self.setWindowTitle("Omarchy Dive")
         self.setWindowFlags(Qt.WindowType.Tool | Qt.WindowType.WindowStaysOnTopHint)
-        self.resize(480, 330)
+        self.resize(600, 480)
         self.setObjectName("assistant")
         self.settings = {
             "language": "en",
@@ -206,8 +206,8 @@ class Assistant(QWidget):
         self.compact.setWindowTitle("Omarchy Dive Compact")
         self.compact.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.compact.setObjectName("compact")
-        self.compact.setFixedWidth(520)
-        self.compact.setMinimumHeight(90)
+        self.compact.setFixedWidth(560)
+        self.compact.setFixedHeight(90)
         compact_layout = QHBoxLayout(self.compact)
         compact_layout.setContentsMargins(14, 8, 10, 8)
         self.wave = QLabel("▂▃▅▃▂")
@@ -230,8 +230,10 @@ class Assistant(QWidget):
         self.compact_response = QLabel("")
         self.compact_response.setObjectName("compactResponse")
         self.compact_response.setWordWrap(True)
-        self.compact_response.setMinimumWidth(280)
-        self.compact_response.setMaximumWidth(330)
+        self.compact_response.setTextFormat(Qt.TextFormat.PlainText)
+        self.compact_response.setFixedWidth(320)
+        self.compact_response.setFixedHeight(25)
+        self.compact_response.hide()
         detail.addWidget(self.compact_status)
         detail.addWidget(self.compact_query)
         detail.addWidget(self.compact_response)
@@ -245,6 +247,15 @@ class Assistant(QWidget):
         self.compact_mute.clicked.connect(self.toggle_mute)
         self.compact_mute.hide()
         compact_layout.addWidget(self.compact_mute)
+        self.compact_repeat = QPushButton("↻")
+        self.compact_repeat.setToolTip("Repeat guided instruction")
+        self.compact_repeat.clicked.connect(lambda: self.guidance_control("repeat"))
+        self.compact_pause = QPushButton("Ⅱ")
+        self.compact_pause.setToolTip("Pause or resume guidance")
+        self.compact_pause.clicked.connect(lambda: self.guidance_control("resume" if self.task.guidance and self.task.guidance.status == "Paused" else "pause"))
+        for button in (self.compact_repeat, self.compact_pause):
+            button.hide()
+            compact_layout.addWidget(button)
         compact_layout.addWidget(expand)
         compact_layout.addWidget(stop)
         self.activity = QTimer(self)
@@ -608,7 +619,7 @@ class Assistant(QWidget):
         layout.addWidget(summary)
         details=QPlainTextEdit()
         details.setReadOnly(True)
-        details.setPlainText("\n".join(f"{key.replace('_',' ').capitalize()}: {value}" for key,value in request["args"].items()))
+        details.setPlainText("\n".join(f"{key.replace('_',' ').capitalize()}: {value}" for key,value in request["args"].items() if key != "approval_reason"))
         details.setFixedHeight(110)
         layout.addWidget(details)
         buttons=QHBoxLayout()
@@ -650,6 +661,8 @@ class Assistant(QWidget):
         if self.voice_request and self.busy:
             self.preview_text += text
             self.elide_preview(self.compact_response, self.preview_text)
+            if not self.task.guidance or not self.task.guidance.target:
+                self.show_reply(self.preview_text, waiting=bool(self.task.guidance))
         self.output.moveCursor(QTextCursor.MoveOperation.End)
         self.output.insertPlainText(text)
         self.output.ensureCursorVisible()
@@ -773,7 +786,9 @@ class Assistant(QWidget):
             self.append_text("You  " + text + "\n\n")
         self.preview_text = ""
         self.elide_preview(self.compact_query, session.objective if guided else "You: " + text)
-        self.compact_response.clear()
+        self.elide_preview(self.compact_response, "")
+        self.compact_response.hide()
+        self.compact.setFixedHeight(90)
         self.show_compact("Observing" if guided else "Thinking")
         request_history = history_window(self.history + [{"role": "user", "content": text[:12000]}])
         if not automatic:
@@ -963,6 +978,10 @@ class Assistant(QWidget):
                 self.history.append({"role": "assistant", "content": text})
                 self.history = history_window(self.history)
             self.elide_preview(self.compact_response, text or session.instruction)
+            if session.status in {"Waiting", "Completed"} and not session.target and (text or session.instruction):
+                self.show_reply(text or session.instruction, waiting=session.status == "Waiting")
+            elif session.status == "Completed" and text:
+                self.show_reply(text)
             self.show_compact({"Waiting": "Waiting for your action", "Paused": "Paused", "Away": "Paused · return to app", "Completed": "Guidance finished"}[session.status])
             if session.status == "Paused":
                 self.guide_timer.stop()
@@ -988,7 +1007,7 @@ class Assistant(QWidget):
             self.show_compact("Guidance paused")
             return
         self.status.setText("Cancelled" if self.cancelled.is_set() else "Ready · Local")
-        if self.voice_request:
+        if self.voice_request or (text and len(text) <= 460):
             self.set_status(
                 (self.task.status.capitalize())
                 if not self.cancelled.is_set()
@@ -996,6 +1015,7 @@ class Assistant(QWidget):
             )
             if text:
                 self.elide_preview(self.compact_response, text)
+                self.show_reply(text)
             if self.conversation_capture:
                 self.set_status("Listening")
             self.compact.show()
@@ -1074,7 +1094,7 @@ class Assistant(QWidget):
         self.conversation_resume = 0
         self.voice_request = True
         self.compact_query.clear()
-        self.compact_response.clear()
+        self.elide_preview(self.compact_response, "")
         self.update_conversation_buttons()
         self.show_compact("Starting conversation")
         print("Conversation started", flush=True)
@@ -1205,7 +1225,7 @@ class Assistant(QWidget):
             self.voice_request = True
             self.compact_timeout.stop()
             self.compact_query.clear()
-            self.compact_response.clear()
+            self.elide_preview(self.compact_response, "")
             self.preview_text = ""
             self.voice.start()
             self.recording = True
@@ -1298,12 +1318,32 @@ class Assistant(QWidget):
             if not self.task.guidance:
                 self.compact_timeout.start(6000)
 
+    def show_reply(self, text, waiting=False):
+        if not text.strip() or self.cancelled.is_set():
+            return
+        preview = text if waiting or len(text) <= 460 else text[:430].rsplit(" ", 1)[0] + "…\nExpand to read the full reply."
+        try:
+            self.pointer.show_response(preview, 75 if waiting else 20,
+                getattr(self, "accent", "#7dd3fc"),
+                getattr(self, "bubble_background", "#20242c"),
+                getattr(self, "bubble_foreground", "#f2f4f8"),
+                "DIVE  ·  YOUR TURN" if waiting else "DIVE")
+            self.compact_response.hide()
+            self.compact.setFixedHeight(90)
+            if waiting and self.task.guidance:
+                self.task.guidance.bubble_bounds = self.pointer.bounds
+        except (OSError, RuntimeError, ValueError, desktop.subprocess.SubprocessError):
+            self.compact_response.setText(preview)
+            self.compact_response.show()
+            height = self.compact_response.fontMetrics().boundingRect(
+                QRect(0, 0, 312, 1000), int(Qt.TextFlag.TextWordWrap), preview
+            ).height() + 16
+            self.compact_response.setFixedHeight(max(25, height))
+            self.compact.setFixedHeight(max(90, height + 66))
+
     def elide_preview(self, label, text):
         if label is self.compact_response:
-            # Show complete ordinary replies and guidance. Longer explanations
-            # remain fully available in the expanded conversation.
-            label.setText(text if len(text) <= 460 else text[:430].rsplit(" ", 1)[0] + "…\nExpand to read the full reply.")
-            self.compact.adjustSize()
+            label.setText(text)
             return
         label.setText(
             label.fontMetrics().elidedText(
@@ -1351,6 +1391,7 @@ class Assistant(QWidget):
     def expand(self):
         self.desktop_context.remember()
         self.compact_timeout.stop()
+        self.pointer.clear()
         self.voice_request = False
         self.restore()
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, False)
@@ -1361,7 +1402,9 @@ class Assistant(QWidget):
         self.compact_timeout.stop()
         self.hide()
         self.set_status(state)
-        self.compact.adjustSize()
+        self.compact_repeat.setVisible(bool(self.task.guidance))
+        self.compact_pause.setVisible(bool(self.task.guidance))
+        self.compact_pause.setText("▶" if self.task.guidance and self.task.guidance.status == "Paused" else "Ⅱ")
         self.compact.show()
 
     def hideEvent(self, event):
