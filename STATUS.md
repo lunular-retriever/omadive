@@ -1,8 +1,13 @@
-# Current checkpoint — contextual M8 assessment complete
+# Current checkpoint — contextual M8 implemented, acceptance/deployment in progress
 
-Architecture decision recorded in DECISIONS.md. Implementation pending M8.2–M8.8. Live baseline reached the five-turn limit; verified local reasoning effort none/low. Historical deployment state follows.
+Assessment committed as bae8630. Context manager, adaptive single-loop planner, bounded in-memory task state, native file discovery/verification, direct vision with active-window cropping, multiword OCR and exact accessibility-label grounding, guidance continuation/progress and cancel-aware desktop commands are implemented. The existing Qt and speech pipeline remains in use. No Strata, Pi, Paseo or model settings changed.
 
-# Current checkpoint — M11 complete
+- Live A/B passed: switched to workspace 3 without capture; discovered disposable newest PDF, opened in Papers and verified document window on workspace 4.
+- Live C passed on retest with focused-window crop. E guided continuation used actual click-through markers and simulated user interaction in a disposable settings fixture. F recovered from unavailable app name to Calculator. G cancelled before queued launch and subsequently switched to revised workspace 7.
+- D real two-stage settings fixture enabled large text with actual checkbox and application event verification. Installed Calculator and Papers tasks stopped at Deixis-only approval, intentionally denied; Papers returned no accessible labels. Installed-app visual completion remains open.
+- 17 targeted tests and isolated Qt PTT regression passed. Final live smoke and service restart pending. Temporary fixtures and documents removed, original workspace restored after live runs.
+
+## Historical checkpoint — M11 complete
 M10 worker-to-Qt queue fix and approval-reason text remain in place. M11 prevents explicit Action-mode commands from ending as “Done” without an action tool, surfaces action tool errors over model success claims, and says when Guidance mode is read-only. The compact status now names its mode. 13 focused tests pass. Actual Strata “Could you open Calculator?” launched and observed `omacalc`; test window closed. Assistant, grounding, Strata and Paseo are active; doctor endpoints 200.
 
 ## M7 results

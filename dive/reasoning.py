@@ -63,7 +63,7 @@ class StrataBrain(OpenAICompatBrain):
             BASE_URL,
             MODEL,
             api_key=credential(),
-            context=8192,
+            context=24576,
             timeout=120,
             transport=httpx.HTTPTransport(),
         )
@@ -73,7 +73,12 @@ class StrataBrain(OpenAICompatBrain):
         return 0.0
 
     def _payload(self, messages, max_tokens):
-        payload = super()._payload(messages, min(max_tokens or 512, 1024))
+        payload = super()._payload(messages, min(max_tokens or 1024, 4096))
+        # Strata's verified API accepts none and low. Avoid contradictory
+        # upstream compatibility flags that disable reasoning in other servers.
+        payload.pop("chat_template_kwargs", None)
+        payload.pop("enable_thinking", None)
+        payload["reasoning_effort"] = getattr(self, "effort", "none")
         return payload
 
     def close(self):
@@ -83,31 +88,43 @@ class StrataBrain(OpenAICompatBrain):
         """Stream answer text and collect native function-call deltas."""
         from localdive.interfaces import BrainReply
 
-        payload = self._payload(messages, 512)
+        payload = self._payload(messages, getattr(self, "turn_tokens", 1024))
         choice = (
             {"type": "function", "function": {"name": selected}} if selected else "auto"
         )
-        payload.update(stream=True, tools=tools, tool_choice=choice)
+        payload.update(stream=True, tools=tools, tool_choice=choice, stream_options={"include_usage": True})
+        self.last_usage = 0
+        self.finish_reason = None
         calls = {}
         text = []
+        generated_chars = 0
+        remaining = max(1, getattr(self, "deadline", time.monotonic() + self.timeout) - time.monotonic())
         with self._client.stream(
-            "POST", f"{BASE_URL}/chat/completions", json=payload
+            "POST", f"{BASE_URL}/chat/completions", json=payload, timeout=min(self.timeout, remaining)
         ) as response:
             response.raise_for_status()
             for line in response.iter_lines():
                 if cancelled.is_set():
+                    break
+                if time.monotonic() >= getattr(self, "deadline", float("inf")):
+                    self.finish_reason = "length"
                     break
                 if not line.startswith("data:"):
                     continue
                 raw = line[5:].strip()
                 if raw == "[DONE]":
                     break
-                choices = json.loads(raw).get("choices", [])
+                data = json.loads(raw)
+                self.last_usage = (data.get("usage") or {}).get("completion_tokens", self.last_usage)
+                choices = data.get("choices", [])
                 if not choices:
                     continue
+                self.finish_reason = choices[0].get("finish_reason") or self.finish_reason
                 delta = choices[0].get("delta", {})
+                generated_chars += len(delta.get("reasoning_content") or delta.get("reasoning") or "")
                 if content := delta.get("content"):
                     text.append(content)
+                    generated_chars += len(content)
                     on_text(content)
                 for part in delta.get("tool_calls") or []:
                     entry = calls.setdefault(
@@ -121,5 +138,9 @@ class StrataBrain(OpenAICompatBrain):
                     entry["id"] += part.get("id") or ""
                     fn = part.get("function") or {}
                     for key in ("name", "arguments"):
-                        entry["function"][key] += fn.get(key) or ""
+                        value = fn.get(key) or ""
+                        entry["function"][key] += value
+                        generated_chars += len(value)
+        if not self.last_usage:
+            self.last_usage = max(1, generated_chars // 3)
         return BrainReply(content="".join(text), tool_calls=list(calls.values()))

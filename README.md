@@ -33,12 +33,21 @@ Start on demand is the default. To start the background assistant at each graphi
 
 | Component | Configuration |
 |---|---|
-| Reasoning and native screenshot understanding | Existing authenticated Strata, `127.0.0.1:18281/v1`, alias `qwen4-35b-a3b`, IQ2 selected. 262,144 model context unchanged, bounded assistant history (~24k characters), 512-token default request output, 5 tool iterations. |
+| Reasoning and native screenshot understanding | Existing authenticated Strata, `127.0.0.1:18281/v1`, alias `qwen4-35b-a3b`, IQ2 selected. 262,144 model context unchanged, bounded assistant conversation (~48k characters) and task text (~65k characters), estimated 16–32K-token working context; 1,024/4,096 output-token budgets, 4/18/26 model turns, up to 30 tool calls. Verified Strata reasoning effort none/low. |
 | Grounding | Deixis 0.8B Q4_K_M + F16 projector, CPU llama.cpp b13547, loopback 18284, 4096 context, 6 threads. Screenshots captured in memory; unique AT-SPI/OCR target before Deixis. |
 | Speech | Sherpa-ONNX Whisper Small multilingual INT8 and Supertonic 3 multilingual int8, CPU 4 threads. On-demand load; microphone only while PTT held, max 30 seconds. |
 | Desktop/UI | Native Hyprland IPC, grim, wtype, wlrctl virtual input, Qt Wayland compact/expanded interface, Quickshell layer-shell click-through markers, existing Omarchy colors. No uinput or root policy changes. |
 
 Authentication is read from the existing private Strata credential file referenced by Pi. `OMARCHY_DIVE_API_KEY` can override it for a separately configured environment. No key is saved by the assistant. Images, audio and conversation history are in memory. Model files and runtime are locally pinned; setup downloads only missing artifacts and verifies checksums.
+
+### Context-aware M8
+
+- On activation Dive remembers the previously focused external window. Hyprland events invalidate the inexpensive desktop snapshot; window/workspace/monitor metadata is refreshed on demand and after actions. The assistant overlay is excluded. Installed applications, file metadata, accessibility, OCR, primary selection and images are acquired when relevant.
+- Ask “What am I looking at?” for automatic focused-window vision. Qwen receives the image directly in its existing reasoning loop. Deixis is reserved for precise target location after accessibility and OCR. “Help me configure this application” uses interface-specific guidance; ask “Continue” after interacting with the highlighted control.
+- Action mode can infer intermediate steps for requests such as “Find my most recently downloaded PDF and open it on workspace 4.” File discovery searches a specific non-hidden home directory with bounded traversal and returns newest-first modification times. Workspace, window and document observations are checked after actions. If a location opens without a matching window/title, Dive reports the outstanding verification.
+- Task objectives, plans, recent outcomes, pending approvals and cancellation state stay in memory while the assistant is hidden. “Actually, use workspace 5 instead,” “Continue,” and “Undo that last change” use the prior task record; general undo still depends on the application's own reversible operations. Stop or PTT interruption prevents queued actions from running.
+- Simple requests use reasoning effort none with a 45-second/4-turn ceiling; ordinary tasks use low effort with 180 seconds/18 turns; complex tasks use low effort with 300 seconds/26 turns. Total generated-token ceilings are 4,096/24,000/40,000; tool calls are capped at 30 and repeated operations are bounded. The local Strata provider and production context remain unchanged. Progress appears as tool activity, with the answer released after the tool loop has evaluated its results.
+- Live checks covered verified workspace switching, PDF placement, contextual vision, guided progression, recovery, cancellation and a two-step autonomous settings fixture. Calculator and Papers visual tasks needed Deixis-only confirmation; the independent policy correctly stopped at denial. Native accessibility support varies by app. See TESTS.md for the precise outcomes and remaining physical checks.
 
 ### M7 speech acceptance and measurements
 

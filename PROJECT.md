@@ -18,3 +18,9 @@ The pinned Localdive provider, Deixis prompt, AT-SPI adapter, Sherpa audio/speec
 
 ## M7 daily-use criteria
 Guidance marker is a non-focused, empty-input-region layer-shell overlay with configurable expiry. Action mode authorizes ordinary native and reliably identified GUI operations in an explicit request; consequence gate guards risky/uncertain operations, with fresh target/window checks and no duplicate retries. Structured native tools precede accessibility, OCR, grounding and generic vision. Global native press/release PTT works while hidden, has hard 30s limit, and supports auto-submit or correction. Compact themed voice/activity bar and expandable conversation panel. CPU multilingual Whisper Small INT8 improves recognition while preserving production inference and TTS.
+
+## Context-aware M8 architecture
+
+Dive retains its existing Python runtime and one authenticated Strata reasoning loop. DesktopContext remembers the activation window, invalidates inexpensive metadata on Hyprland events, and observes current state on demand. TaskState holds the current objective, retained plan, bounded recent outcomes, approval and completion state in memory. Native calls are validated and observed; direct active-window or region images, OCR and AT-SPI support contextual reasoning and Deixis remains the coordinate grounder. The action loop applies verified adaptive output/reasoning budgets, bounded recovery and cancellation-aware subprocess execution. The existing Qt UI reports progress and delegates guidance highlights to the click-through layer surface. No new model runtime or unrestricted tool was introduced.
+
+Acceptance requires actual natural-language goal completion, including verified desktop state; a model answer or successful fixture alone does not establish general installed-app visual automation.

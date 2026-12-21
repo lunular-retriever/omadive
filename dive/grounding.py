@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+import re
 from dataclasses import dataclass
 import subprocess
 
@@ -11,7 +12,7 @@ from PIL import ImageChops, ImageStat
 from localdive.grounding.deixis import build_deixis_prompt
 from localdive.providers.openai_compat import vision_message
 
-from dive.desktop import Capture
+from dive.desktop import Capture, active_capture
 
 
 @dataclass(frozen=True)
@@ -19,6 +20,7 @@ class Target:
     x: int
     y: int
     source: str
+    label: str | None = None
 
 
 class _WindowGeometry:
@@ -56,7 +58,7 @@ def accessibility_target(shot, target):
             shot.origin[0] <= x < shot.origin[0] + shot.logical_size[0]
             and shot.origin[1] <= y < shot.origin[1] + shot.logical_size[1]
         ):
-            return Target(x, y, "AT-SPI")
+            return Target(x, y, "AT-SPI", candidates[0].name)
     except (ValueError, TypeError, KeyError, OSError):
         return None
     return None
@@ -75,12 +77,26 @@ def ocr_target(shot, target):
     )
     rows = list(csv.DictReader(io.StringIO(result.stdout.decode()), delimiter="\t"))
     matches = []
+    words = target.strip().casefold().split()
+    if not words:
+        return None
+    lines = {}
     for row in rows:
-        text = row["text"].strip()
-        if text.casefold() == target.strip().casefold() and float(row["conf"]) >= 80:
-            x = int(row["left"]) + int(row["width"]) // 2
-            y = int(row["top"]) + int(row["height"]) // 2
-            matches.append(Target(*shot.to_desktop(x, y), "OCR"))
+        if row["text"].strip():
+            key = tuple(row[k] for k in ("block_num", "par_num", "line_num"))
+            lines.setdefault(key, []).append(row)
+    for line in lines.values():
+        for i in range(len(line) - len(words) + 1):
+            segment = line[i:i + len(words)]
+            if [r["text"].strip().casefold() for r in segment] != words:
+                continue
+            if any(float(r["conf"]) < 80 for r in segment):
+                continue
+            left = min(int(r["left"]) for r in segment)
+            top = min(int(r["top"]) for r in segment)
+            right = max(int(r["left"]) + int(r["width"]) for r in segment)
+            bottom = max(int(r["top"]) + int(r["height"]) for r in segment)
+            matches.append(Target(*shot.to_desktop((left + right) // 2, (top + bottom) // 2), "OCR", target))
     return matches[0] if len(matches) == 1 else None
 
 
@@ -109,14 +125,27 @@ def parse_point(shot, result):
 def locate(shot: Capture, target: str, *, use_ocr=True):
     if not target.strip() or len(target) > 250:
         raise ValueError("Invalid target description")
+    shot = active_capture(shot)
     if use_ocr:
         exact = target.strip()
-        for suffix in (" label", " button"):
-            if exact.lower().endswith(suffix):
-                exact = exact[: -len(suffix)].strip()
-        found = accessibility_target(shot, exact) or ocr_target(shot, exact)
-        if found:
-            return found
+        # Models commonly add a control role and location to an otherwise
+        # exact label. Only strip standard role suffixes, never guess a label
+        # from arbitrary descriptions such as "the button below Settings".
+        match = re.fullmatch(
+            r"(?:the )?(.+?)\s+(?:button|label|checkbox|toggle(?:/control)?|control|menu item|tab)(?:\s+(?:at|in|on|near|of)\b.*)?",
+            exact, re.I,
+        )
+        candidates = [exact]
+        if match:
+            candidates.append(match.group(1).strip("\"' "))
+        for label in candidates:
+            found = accessibility_target(shot, label)
+            if found:
+                return found
+        for label in candidates:
+            found = ocr_target(shot, label)
+            if found:
+                return found
     image = shot.image.copy()
     image.thumbnail((1280, 1280))
     with httpx.Client(timeout=60, trust_env=False) as client:
@@ -185,3 +214,28 @@ def sensitive_focused_field(w):
         )
     except (ValueError, TypeError, KeyError, OSError):
         return False
+
+
+def inspect_accessibility(w):
+    if not w or not w.get('pid'):
+        return {'error': 'No active accessible window'}
+    from localdive.a11y.atspi import AtspiSource
+    from localdive.perception.windows import Window
+
+    window = Window(int(w['address'], 16), w.get('title', ''), w.get('class', ''),
+                    w['pid'], tuple(w['at'] + w['size']))
+    snapshot = AtspiSource(_WindowGeometry()).snapshot(window=window, timeout_s=1.5, max_elements=160)
+    return {'window': w['address'], 'elements': [
+        {'role': e.role, 'name': e.name[:180], 'enabled': e.enabled,
+         'focused': e.focused, 'checked': e.checked, 'selected': e.selected,
+         'expanded': e.expanded}
+        for e in snapshot.elements if e.visible and e.name][:80], 'note': snapshot.note}
+
+
+def read_ocr(shot):
+    data = io.BytesIO()
+    active_capture(shot).image.save(data, format='PNG')
+    result = subprocess.run(['tesseract', 'stdin', 'stdout', '-l', 'eng', '--psm', '11'],
+                            input=data.getvalue(), stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, check=True, timeout=12)
+    return result.stdout.decode(errors='replace')[:5000]

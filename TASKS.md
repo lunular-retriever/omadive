@@ -42,10 +42,10 @@ The earlier M8 IDs above refer to the already delivered app-launch hotfix.
 | ID | Task | Status | Depends |
 |---|---|---|---|
 | M8.1 | Diagnose existing agent limitations and select architecture | Completed | M11.1 |
-| M8.2 | Desktop context management | In progress | M8.1 |
-| M8.3 | Goal-oriented execution and adaptive budgets | Pending | M8.1 |
-| M8.4 | Task state, verification and recovery | Pending | M8.3 |
-| M8.5 | Contextual vision and structured tools | Pending | M8.2 |
-| M8.6 | Guided sessions and action-mode behavior | Pending | M8.4 |
-| M8.7 | Progress, cancellation and continuity | Pending | M8.4 |
-| M8.8 | Representative acceptance and deployment | Pending | M8.7 |
+| M8.2 | Desktop context management | Completed | M8.1 |
+| M8.3 | Goal-oriented execution and adaptive budgets | Completed | M8.1 |
+| M8.4 | Task state, verification and recovery | Completed | M8.3 |
+| M8.5 | Contextual vision and structured tools | Completed | M8.2 |
+| M8.6 | Guided sessions and action-mode behavior | Completed | M8.4 |
+| M8.7 | Progress, cancellation and continuity | Completed | M8.4 |
+| M8.8 | Representative acceptance and deployment | In progress — installed-app visual coverage limited | M8.7 |

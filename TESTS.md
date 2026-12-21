@@ -52,3 +52,20 @@
 ## Context-aware M8 baseline
 - Actual authenticated Strata `respond` calls with actions intentionally blocked and capture deliberately unavailable: “What am I looking at?” requested screen twice, then exhausted five turns; recent PDF request attempted open/location/launch, lacked file discovery and exhausted five turns. This is a bounded diagnostic with injected blockers, not a live desktop completion test.
 - Direct Strata 128-token arithmetic probes: `reasoning_effort=none` and `low` both HTTP 200, correct answer, `low` returned reasoning content and `none` did not. No configuration edits.
+
+## Context-aware M8 live acceptance
+
+Actual authenticated Strata requests using the production Python planner and Hyprland tools. Disposable files/windows were cleaned up and the original workspace restored after each run. No capture was saved.
+
+| Task | Actual outcome |
+|---|---|
+| A “Switch to workspace 3.” | Passed, native tool selected, actual workspace 3, capture/confirmation absent. |
+| B “Find my most recently downloaded PDF and open it on workspace 4.” | Passed with harmless newest Downloads fixture; file discovery, Papers opening and window move were inferred; actual matching PDF window on workspace 4. Active workspace remained 3 in this run. |
+| C “What am I looking at, and what can I do here?” | Initial full-monitor observation described adjacent terminal; after active-window cropping, accurately identified disposable fixture, status and visible controls. |
+| D “Make this application easier to read by enabling its large text setting. Do the necessary steps yourself.” | Passed actual disposable two-stage UI after exact-label grounding correction. Opened Settings, observed new checkbox, enabled it automatically; checked state true and fixture emitted “Large text enabled”. Installed Calculator arithmetic and Papers document properties attempts both stopped at Deixis-only approval (denied). Papers accessibility returned no labels. Installed-app visual completion is still a limitation. |
+| E “Help me enable large text in this application. Guide me one step at a time and highlight the next control.” / “Continue.” | Actual live marker on Settings; simulated user click revealed unchecked Large text control; next request highlighted it, no automated guidance input. Existing M7 click-through test plus this live interaction substantiate marker behavior. |
+| F unavailable calculator name / fallback to installed Calculator | Passed, actual Calculator window opened using alternative. |
+| G “Switch to workspace 8, then open Calculator.” / “Actually, use workspace 7 instead. Just switch to that workspace.” | Cancellation triggered at the launch progress callback, no Calculator appeared; resumed/follow-up actual workspace 7 and no replay. |
+
+- 17 focused unit tests pass (13 existing + 4 contextual regression tests). Isolated offscreen Qt PTT interruption, repeated press, watchdog release, correction and cancel pass with temporary control socket.
+- Manual remaining checks: use real overlay/voice to ask “What am I looking at?”, guide through an installed app setting, physically click a marker and ask “Continue”; interrupt a longer task with Super+Ctrl+Escape or hold-to-talk. Verify consequential or Deixis-only approval remains explicit. Arbitrary visual app tasks depend on accessible labels/grounding, and physical microphone/keyboard interaction was not exercised in this milestone.

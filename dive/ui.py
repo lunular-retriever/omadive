@@ -34,6 +34,8 @@ from PySide6.QtWidgets import (
 from dive.highlight import Highlight
 from dive import desktop
 from dive.planner import respond, SYSTEM
+from dive.context import DesktopContext
+from dive.task import TaskState, history_window
 from dive.reasoning import StrataBrain, ensure_strata
 from dive.voice import Voice
 
@@ -81,7 +83,8 @@ class Assistant(QWidget):
         self.record_limit.timeout.connect(self.end_ptt)
         self.brain = None
         self.history = [{"role": "system", "content": SYSTEM}]
-        self.last_window = None
+        self.desktop_context = DesktopContext(monitor_events=True)
+        self.task = TaskState()
         self.confirm_dialog = None
         self.pointer = Highlight()
         self.status = QLabel("Ready · Local")
@@ -350,10 +353,7 @@ class Assistant(QWidget):
         if self.isVisible():
             self.hide()
         else:
-            try:
-                self.last_window = desktop.hypr("activewindow").get("address")
-            except Exception:
-                pass
+            self.desktop_context.remember()
             self.restore()
             self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, False)
             self.input.setFocus()
@@ -485,6 +485,7 @@ class Assistant(QWidget):
         self.start_request(text)
 
     def start_request(self, text):
+        self.desktop_context.remember()
         self.busy = True
         self.cancelled = threading.Event()
         self.pointer.clear()
@@ -496,11 +497,7 @@ class Assistant(QWidget):
         self.compact_response.clear()
         self.show_compact("Thinking")
         self.history.append({"role": "user", "content": text[:12000]})
-        while (
-            len(self.history) > 2
-            and sum(len(m["content"]) for m in self.history) > 24000
-        ):
-            del self.history[1:3]
+        self.history = history_window(self.history)
         action = self.mode.currentIndex() == 1
         speak = self.speak.isChecked()
 
@@ -553,6 +550,8 @@ class Assistant(QWidget):
                     lambda point, label: self.post_ui("point", point, label),
                     chunk,
                     lambda state: self.post_ui("status", state),
+                    context=self.desktop_context,
+                    task=self.task,
                 ):
                     result += value
                 if speak and not self.cancelled.is_set():
@@ -564,6 +563,8 @@ class Assistant(QWidget):
                 if not self.cancelled.is_set():
                     self.post_ui("text", "\nError: " + str(exc)[:250])
             finally:
+                if self.cancelled.is_set() and self.task.status == "running":
+                    self.task.status = "cancelled"
                 speech_queue.put(None)
                 if self.brain:
                     self.brain.close()
@@ -578,7 +579,7 @@ class Assistant(QWidget):
         if text and not self.cancelled.is_set():
             self.history.append({"role": "assistant", "content": text})
         elif len(self.history) > 1 and self.history[-1]["role"] == "user":
-            self.history.pop()
+            self.history.append({"role": "assistant", "content": "Task interrupted or cancelled."})
         self.busy = False
         if self.recording:
             return
@@ -588,7 +589,7 @@ class Assistant(QWidget):
         self.status.setText("Cancelled" if self.cancelled.is_set() else "Ready · Local")
         if self.voice_request:
             self.set_status(
-                "Completed · expand for full reply"
+                (self.task.status.capitalize() + " · expand for full reply")
                 if not self.cancelled.is_set()
                 else "Cancelled"
             )
@@ -622,6 +623,7 @@ class Assistant(QWidget):
     def start_ptt(self, on_screen=False):
         if self.recording:
             return
+        self.desktop_context.remember()
         if self.busy:
             self.cancel()
         else:
@@ -719,6 +721,7 @@ class Assistant(QWidget):
             self.wave.setText("✓")
 
     def expand(self):
+        self.desktop_context.remember()
         self.compact_timeout.stop()
         self.voice_request = False
         self.restore()

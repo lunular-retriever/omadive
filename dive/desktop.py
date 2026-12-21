@@ -4,6 +4,9 @@ import io
 import json
 import re
 import subprocess
+import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -12,14 +15,60 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 
 
+_action_cancelled = ContextVar("desktop_action_cancelled", default=None)
+
+
+@contextmanager
+def cancellable(event):
+    token = _action_cancelled.set(event)
+    try:
+        check_cancelled()
+        yield
+    finally:
+        _action_cancelled.reset(token)
+
+
+def check_cancelled():
+    event = _action_cancelled.get()
+    if event is not None and event.is_set():
+        raise RuntimeError("Cancelled")
+
+
+def pause(seconds):
+    event = _action_cancelled.get()
+    if event is None:
+        time.sleep(seconds)
+    elif event.wait(seconds):
+        raise RuntimeError("Cancelled")
+
+
 def run(*args, timeout=8):
-    return subprocess.run(
-        args,
-        check=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        timeout=timeout,
-    ).stdout
+    check_cancelled()
+    if _action_cancelled.get() is None:
+        return subprocess.run(
+            args, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            timeout=timeout,
+        ).stdout
+    with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+        deadline = time.monotonic() + timeout
+        try:
+            while True:
+                check_cancelled()
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(args, timeout)
+                try:
+                    output, error = process.communicate(timeout=min(0.1, remaining))
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+        except BaseException:
+            process.kill()
+            process.communicate()
+            raise
+        if process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, args, output, error)
+        return output
 
 
 def hypr(query):
@@ -49,21 +98,47 @@ def capture(max_side=1280):
     if monitor["transform"] % 2:
         width, height = height, width
     logical = (round(width / monitor["scale"]), round(height / monitor["scale"]))
+    active = hypr("activewindow")
     image = Image.open(io.BytesIO(run("grim", "-o", monitor["name"], "-"))).convert(
         "RGB"
     )
     image.thumbnail((max_side, max_side))
-    active = hypr("activewindow")
+    if hypr("activewindow").get("address") != active.get("address"):
+        raise RuntimeError("Active window changed during capture; observe again")
     if active.get("class") == "omarchy-dive":
         active = None
     return Capture(image, (monitor["x"], monitor["y"]), logical, active)
 
 
+def active_capture(shot):
+    """Crop a monitor observation to the visible portion of its active window."""
+    if not shot.window:
+        return shot
+    x, y = shot.window.get("at", shot.origin)
+    w, h = shot.window.get("size", shot.logical_size)
+    iw, ih = shot.image.size
+    lw, lh = shot.logical_size
+    left = max(0, round((x - shot.origin[0]) * iw / lw))
+    top = max(0, round((y - shot.origin[1]) * ih / lh))
+    right = min(iw, round((x + w - shot.origin[0]) * iw / lw))
+    bottom = min(ih, round((y + h - shot.origin[1]) * ih / lh))
+    if right <= left or bottom <= top:
+        return shot
+    origin = (shot.origin[0] + round(left * lw / iw),
+              shot.origin[1] + round(top * lh / ih))
+    size = (round((right-left) * lw / iw), round((bottom-top) * lh / ih))
+    return Capture(shot.image.crop((left, top, right, bottom)), origin, size, shot.window)
+
+
+def active_image(shot):
+    return active_capture(shot).image.copy()
+
+
 def windows():
     return [
-        {k: w.get(k) for k in ("address", "class", "title", "workspace", "at", "size")}
+        {k: w.get(k) for k in ("address", "class", "title", "workspace", "at", "size", "pid")}
         for w in hypr("clients")
-        if w.get("mapped")
+        if w.get("mapped") and w.get("class") != "omarchy-dive"
     ]
 
 
@@ -201,12 +276,10 @@ def dispatch(code):
 
 
 def wait_state(check, description):
-    import time
-
     for _ in range(20):
         if check():
             return
-        time.sleep(0.05)
+        pause(0.05)
     raise RuntimeError(description + " was not observed")
 
 
@@ -289,14 +362,13 @@ def launch(desktop_id):
         matches = [key for key, name in apps.items() if query in name.casefold()]
     if len(matches) != 1:
         raise ValueError("Application missing or ambiguous; list applications")
-    import time
-
     key = matches[0]
     app_name = apps[key]
     identifier = key.removesuffix(".desktop")
     try:
         # Desktop applications are long-lived; never wait for their process to
         # exit as if it were a short-lived IPC command.
+        check_cancelled()
         subprocess.Popen(
             ["gtk-launch", identifier],
             stdin=subprocess.DEVNULL,
@@ -306,7 +378,7 @@ def launch(desktop_id):
         )
     except OSError as exc:
         raise RuntimeError(f"Could not launch {app_name}: {exc}") from exc
-    for _ in range(25):
+    for _ in range(50):
         match = next(
             (
                 w
@@ -317,12 +389,16 @@ def launch(desktop_id):
             None,
         )
         if match:
-            return {"success": True, "launched": app_name, "window": match["address"]}
-        time.sleep(0.1)
+            if hypr("activewindow").get("address") != match["address"]:
+                focus(match["address"])
+            return {"success": True, "launched": app_name, "window": match["address"],
+                    "workspace": current_workspace(), "verified": True}
+        pause(0.1)
     return {
         "launch_requested": app_name,
         "desktop_id": key,
-        "note": "Launch command accepted; no matching window observed. Do not retry automatically.",
+        "verified": False,
+        "note": "Launch command accepted; no matching window observed. Inspect windows before retrying.",
     }
 
 
@@ -344,8 +420,29 @@ def open_location(location):
                 "Specify an existing absolute file or folder or http(s) URL"
             )
         target = str(target)
-    run("xdg-open", target)
-    return {"open_requested": target}
+    before = {w["address"]: w["title"] for w in windows()}
+    check_cancelled()
+    process = subprocess.Popen(["xdg-open", target], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               start_new_session=True)
+    workspace_id = current_workspace()
+    name = Path(target).name.casefold()
+    stem = Path(target).stem.casefold()
+    for _ in range(50):
+        active = hypr("activewindow")
+        title = active.get("title", "").casefold()
+        if active.get("class") != "omarchy-dive" and active.get("address"):
+            if (name and name in title) or (stem and stem in title):
+                return {"opened": target, "window": active["address"], "title": active["title"],
+                        "workspace": active["workspace"]["id"], "verified": True}
+            if active["address"] not in before or before[active["address"]] != active.get("title"):
+                observed = {"window": active["address"], "title": active.get("title"), "workspace": active["workspace"]["id"]}
+        if process.poll() not in (None, 0):
+            raise RuntimeError("Default application failed to open location")
+        pause(0.1)
+    return {"open_requested": target, "workspace_at_launch": workspace_id,
+            "verified": False, "observed": locals().get("observed"),
+            "note": "Requested opening; verify document or page in the resulting window."}
 
 
 def window_state(address, state):
@@ -367,10 +464,13 @@ def window_state(address, state):
 def close_window(address):
     address = resolve_window(address)
     dispatch(f'hl.dsp.window.close({{window="address:{address}"}})')
-    return {
-        "close_requested": address,
-        "note": "Application may show its own unsaved-work prompt",
-    }
+    try:
+        wait_state(lambda: not any(w["address"] == address for w in windows()), "Window close")
+        return {"closed": address, "verified": True}
+    except RuntimeError:
+        check_cancelled()
+        return {"close_requested": address, "verified": False,
+                "note": "Window remains open; application may show an unsaved-work prompt."}
 
 
 def audio(operation, percent):
@@ -430,8 +530,6 @@ def system_info():
         if line.startswith(("MemAvailable:", "MemTotal:"))
     }
     free = shutil.disk_usage(Path.home()).free // 2**20
-    import time
-
     def counters():
         return list(
             map(int, Path("/proc/stat").read_text().splitlines()[0].split()[1:9])
