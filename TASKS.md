@@ -35,3 +35,17 @@ M7 acceptance: user confirmed physical PTT and visible recognized text/answer; o
 | M10.1 | Explain visual approval reasons and isolate worker-to-Qt callbacks; validate and deploy | Completed | M9.1 |
 
 | M11.1 | Prevent Action-mode no-op success claims and clarify Guidance mode | Completed | M10.1 |
+
+## M8 — Context-aware autonomous desktop agent (new scope, following M11)
+The earlier M8 IDs above refer to the already delivered app-launch hotfix.
+
+| ID | Task | Status | Depends |
+|---|---|---|---|
+| M8.1 | Diagnose existing agent limitations and select architecture | Completed | M11.1 |
+| M8.2 | Desktop context management | In progress | M8.1 |
+| M8.3 | Goal-oriented execution and adaptive budgets | Pending | M8.1 |
+| M8.4 | Task state, verification and recovery | Pending | M8.3 |
+| M8.5 | Contextual vision and structured tools | Pending | M8.2 |
+| M8.6 | Guided sessions and action-mode behavior | Pending | M8.4 |
+| M8.7 | Progress, cancellation and continuity | Pending | M8.4 |
+| M8.8 | Representative acceptance and deployment | Pending | M8.7 |

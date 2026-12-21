@@ -1,3 +1,7 @@
+# Current checkpoint — contextual M8 assessment complete
+
+Architecture decision recorded in DECISIONS.md. Implementation pending M8.2–M8.8. Live baseline reached the five-turn limit; verified local reasoning effort none/low. Historical deployment state follows.
+
 # Current checkpoint — M11 complete
 M10 worker-to-Qt queue fix and approval-reason text remain in place. M11 prevents explicit Action-mode commands from ending as “Done” without an action tool, surfaces action tool errors over model success claims, and says when Guidance mode is read-only. The compact status now names its mode. 13 focused tests pass. Actual Strata “Could you open Calculator?” launched and observed `omacalc`; test window closed. Assistant, grounding, Strata and Paseo are active; doctor endpoints 200.
 
