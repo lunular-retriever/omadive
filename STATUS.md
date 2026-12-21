@@ -48,3 +48,6 @@ Retrieved actual core PID 1656323 (crashing LWP 1661941, 01:34:17 CET, coredump 
 
 ## M14 assessment checkpoint
 Existing upstream Silero VAD selected and checksum-verified locally. PipeWire inspection found no active echo-cancelled source. Implementing explicit half-duplex sessions and preserving PTT interruption; physical acoustic validation remains necessary.
+
+## M14 implementation checkpoint
+Explicit compact/expanded conversation controls, session mute/timeout, local Silero endpointing (512ms pre-roll, configurable 800ms silence, 30s cap), half-duplex capture closure during processing/playback, PTT handoff and guided observer suppression implemented. 35 unit tests and isolated Qt conversation turns, simulated PTT interruption/handoff, context, timeout, mute, disconnect and cancellation pass. Real human acoustic tests remain open. Deployment validation in progress.

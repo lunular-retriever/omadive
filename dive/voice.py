@@ -1,9 +1,10 @@
-"""CPU speech models, loaded only when used; microphone opens only during PTT."""
+"""Local CPU speech with explicit PTT and conversation capture."""
 
-from pathlib import Path
-import numpy as np
 import queue
 import time
+from pathlib import Path
+
+import numpy as np
 from localdive.voice.vad import SpeechDetector
 from dive.conversation import Endpoint
 
@@ -67,6 +68,7 @@ class Voice:
         self.detector = None
         self.endpoint = None
         self.blocks = None
+        self.first_audio = None
 
     def start_conversation(self, silence):
         path = model_path("vad-silero", cache=CACHE)
@@ -105,8 +107,10 @@ class Voice:
         return None
 
     def close_conversation(self):
-        self.close_mic()
-        self.endpoint = self.blocks = None
+        try:
+            self.close_mic()
+        finally:
+            self.endpoint = self.blocks = None
 
     def start(self):
         self.samples = []
@@ -149,7 +153,12 @@ class Voice:
         return self.recognizer.transcribe(samples, 16000)
 
     def speak(self, sentences):
+        self.first_audio = None
         if self.speaker is None:
+            def on_play(block, rate):
+                if self.first_audio is None and np.any(block):
+                    self.first_audio = time.monotonic()
+
             if not model_path("tts-supertonic-3", cache=CACHE):
                 raise RuntimeError("Speech model missing; run setup")
             self.speaker = load_tts(
@@ -157,7 +166,7 @@ class Voice:
                 cache=CACHE,
                 num_threads=4,
                 language=self.language,
-                player=AudioPlayer(resolve_device(self.output, kind="output")),
+                player=AudioPlayer(resolve_device(self.output, kind="output"), on_play=on_play),
             )
         self.speaker.speak(sentences)
 

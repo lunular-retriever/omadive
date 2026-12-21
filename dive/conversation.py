@@ -40,3 +40,26 @@ class Endpoint:
             self.detector.reset()
             return audio
         return None
+
+
+def spoken_sentences(text, language):
+    """Keep the verified written answer intact and omit markup from playback."""
+    import re
+
+    text = re.sub(r"```[\s\S]*?```|```[\s\S]*$", "", text)
+    text = re.sub(r"\[([^]]+)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"(?m)^\s*(?:#{1,6}\s+|[-*]\s+|\d+\.\s+)", "", text)
+    text = re.sub(r"[\*`#_]", "", text)
+    text = " ".join(text.split())
+    if text.startswith(("{", "[")) or not text:
+        return ["Die Details stehen im Fenster." if language == "de" else "The details are in the window."]
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    result = []
+    length = 0
+    for sentence in sentences:
+        if length + len(sentence) > 800:
+            result.append("Weitere Details stehen im Fenster." if language == "de" else "More details are in the window.")
+            break
+        result.append(sentence)
+        length += len(sentence)
+    return result

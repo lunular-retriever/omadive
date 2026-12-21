@@ -78,9 +78,9 @@ The earlier M8 IDs above refer to the already delivered app-launch hotfix.
 | ID | Task | Status | Depends |
 |---|---|---|---|
 | M14.1 | Assess speech and audio capabilities | Completed | M13 |
-| M14.2 | Optional hands-free session lifecycle | In progress | M14.1 |
-| M14.3 | VAD and utterance endpointing | In progress | M14.1 |
-| M14.4 | Interruption and echo-aware turn-taking | In progress | M14.2 |
-| M14.5 | Speech output and perceived latency | Pending | M14.4 |
-| M14.6 | Guidance, task coordination and UI controls | Pending | M14.2 |
-| M14.7 | Focused testing and deployment | Pending | M14.6 |
+| M14.2 | Optional hands-free session lifecycle | Implemented | M14.1 |
+| M14.3 | VAD and utterance endpointing | Implemented | M14.1 |
+| M14.4 | Interruption and echo-aware turn-taking | Implemented | M14.2 |
+| M14.5 | Speech output and perceived latency | Implemented | M14.4 |
+| M14.6 | Guidance, task coordination and UI controls | Implemented | M14.2 |
+| M14.7 | Focused testing and deployment | In progress | M14.6 |
