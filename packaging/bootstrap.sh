@@ -27,7 +27,7 @@ fetch "$base/mmproj-Deixis-0.8B-F16.gguf" artifacts/deixis/mmproj-Deixis-0.8B-F1
 PYTHONPATH=upstream/src .venv/bin/python - <<'PY'
 from pathlib import Path
 from localdive.voice.models import ensure_models
-ensure_models(['tts-supertonic-3'],cache=Path('artifacts/voice'))
+ensure_models(['tts-supertonic-3', 'vad-silero'],cache=Path('artifacts/voice'))
 PY
 
 small=artifacts/voice/sherpa-onnx-whisper-small

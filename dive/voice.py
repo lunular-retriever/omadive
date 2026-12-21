@@ -2,6 +2,10 @@
 
 from pathlib import Path
 import numpy as np
+import queue
+import time
+from localdive.voice.vad import SpeechDetector
+from dive.conversation import Endpoint
 
 from localdive.voice.audio import AudioPlayer, Microphone, resolve_device
 from localdive.voice.models import model_path
@@ -60,6 +64,49 @@ class Voice:
         self.samples = []
         self.count = 0
         self.level = 0.0
+        self.detector = None
+        self.endpoint = None
+        self.blocks = None
+
+    def start_conversation(self, silence):
+        path = model_path("vad-silero", cache=CACHE)
+        if not path:
+            raise RuntimeError("Silero VAD missing; run setup")
+        if self.detector is None:
+            self.detector = SpeechDetector(path)
+        self.detector.reset()
+        self.endpoint = Endpoint(self.detector, silence)
+        blocks = self.blocks = queue.Queue(maxsize=64)
+        self.last_block = time.monotonic()
+        self.overrun = False
+
+        def on_block(block):
+            self.last_block = time.monotonic()
+            try:
+                blocks.put_nowait(block)
+            except queue.Full:
+                self.overrun = True
+
+        self.mic = Microphone(on_block, resolve_device(self.microphone, kind="input"))
+        self.mic.open()
+
+    def poll_conversation(self):
+        if self.overrun or time.monotonic() - self.last_block > 3:
+            raise RuntimeError("Microphone stream interrupted")
+        for _ in range(64):
+            try:
+                block = self.blocks.get_nowait()
+            except queue.Empty:
+                break
+            self.level = float(np.sqrt(np.mean(np.square(block))))
+            audio = self.endpoint.feed(block)
+            if audio is not None:
+                return audio
+        return None
+
+    def close_conversation(self):
+        self.close_mic()
+        self.endpoint = self.blocks = None
 
     def start(self):
         self.samples = []
@@ -115,7 +162,7 @@ class Voice:
         self.speaker.speak(sentences)
 
     def stop(self):
-        self.close_mic()
+        self.close_conversation()
         self.samples = []
         if self.speaker:
             self.speaker.stop()

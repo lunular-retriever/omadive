@@ -72,3 +72,15 @@ The earlier M8 IDs above refer to the already delivered app-launch hotfix.
 | M13.4 | Implement automatic guidance progression and replanning | Completed | M13.3 |
 | M13.5 | Integrate highlights, voice and interface controls | Completed | M13.4 |
 | M13.6 | Focused real-world validation and deployment | Deployed; physical voice/shortcut acceptance remains | M13.5 |
+
+## M14 — Natural voice interaction
+
+| ID | Task | Status | Depends |
+|---|---|---|---|
+| M14.1 | Assess speech and audio capabilities | Completed | M13 |
+| M14.2 | Optional hands-free session lifecycle | In progress | M14.1 |
+| M14.3 | VAD and utterance endpointing | In progress | M14.1 |
+| M14.4 | Interruption and echo-aware turn-taking | In progress | M14.2 |
+| M14.5 | Speech output and perceived latency | Pending | M14.4 |
+| M14.6 | Guidance, task coordination and UI controls | Pending | M14.2 |
+| M14.7 | Focused testing and deployment | Pending | M14.6 |
