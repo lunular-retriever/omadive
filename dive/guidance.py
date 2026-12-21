@@ -1,0 +1,123 @@
+"""Ephemeral guided-session state and cheap, scoped visual observations."""
+
+from dataclasses import dataclass, field
+import re
+import os
+import hashlib
+
+from PIL import Image, ImageChops, ImageDraw
+
+from dive import desktop
+from dive.authorization import HIGH_CONSEQUENCE_CONTEXT
+
+
+def requested(text):
+    return bool(re.search(r'\b(?:walk me through|guide me through|guide me step by step|help me (?:configure|set up|enable|disable|change|find|locate)|step[- ]by[- ]step)\b', text, re.I))
+
+
+@dataclass
+class Observation:
+    key: tuple
+    image: Image.Image
+    mask: Image.Image
+    controls: bytes | None = None
+
+    def differs(self, other):
+        if self.key != other.key:
+            return True
+        if self.controls is not None and other.controls is not None and self.controls != other.controls:
+            return True
+        difference = ImageChops.difference(self.image, other.image)
+        difference = ImageChops.multiply(difference, ImageChops.multiply(self.mask, other.mask))
+        # Small but localized changes (e.g. a checkbox) can be meaningful.
+        return sum(difference.histogram()[25:]) >= 12
+
+
+@dataclass
+class GuidedSession:
+    objective: str
+    window: dict
+    status: str = 'Starting'
+    instruction: str = ''
+    expected: str = ''
+    completion: str = ''
+    uncertainty: str = ''
+    completed: list = field(default_factory=list)
+    target: object = None
+    baseline: Observation | None = None
+    candidate: Observation | None = None
+    next_sample: float = 0
+    revision: int = -1
+    idle_samples: int = 0
+
+    def relevant(self, window):
+        return bool(window and not HIGH_CONSEQUENCE_CONTEXT.search((window.get('class') or '') + ' ' + (window.get('title') or '')) and window.get('workspace', {}).get('id') == self.window.get('workspace', {}).get('id')
+                    and window.get('class') == self.window.get('class')
+                    and (window.get('address') == self.window.get('address')
+                         or (self.window.get('pid') and window.get('pid') == self.window.get('pid'))))
+
+    def observe(self, sample):
+        if self.baseline is None:
+            self.baseline = sample
+        if not sample.differs(self.baseline):
+            self.candidate = None
+            return False
+        if self.candidate is None or sample.differs(self.candidate):
+            self.candidate = sample
+            return False
+        self.candidate = None
+        self.baseline = sample
+        return True
+
+    def context(self):
+        return dict(objective=self.objective, instruction=self.instruction,
+                    expected=self.expected, completion=self.completion,
+                    uncertainty=self.uncertainty, completed=self.completed[-8:])
+
+
+def sample(session, target=None):
+    """Only capture the currently focused, explicitly scoped window."""
+    active = desktop.hypr('activewindow')
+    if not session.relevant(active):
+        return None
+    shot = desktop.capture_window(active['address'], max_side=1920)
+    if desktop.hypr('activewindow').get('address') != active['address']:
+        return None
+    observation = fingerprint(shot, target)
+    if target and target.source == "AT-SPI":
+        from dive.grounding import inspect_accessibility
+        try:
+            elements = inspect_accessibility(active).get("elements", [])
+            states = [(e["role"], e["checked"], e["selected"], e["expanded"], e["enabled"])
+                      for e in elements if e["name"] == target.label]
+            if states:
+                observation.controls = hashlib.sha256(repr(states).encode()).digest()
+        except (ValueError, RuntimeError, OSError):
+            pass
+    return observation
+
+
+def fingerprint(shot, target=None):
+    image = shot.image.convert('L').resize((256, 192))
+    mask = Image.new('L', image.size, 255)
+    draw = ImageDraw.Draw(mask)
+    x, y = shot.origin
+    w, h = shot.logical_size
+
+    def exclude(left, top, width, height):
+        draw.rectangle(((left-x)*256/w, (top-y)*192/h,
+                        (left+width-x)*256/w, (top+height-y)*192/h), fill=0)
+
+    # Ignore our own surface and marker, including their disappearance.
+    for window in desktop.hypr('clients'):
+        if (window.get('class') == 'omarchy-dive' or window.get('pid') == os.getpid()) and window.get('mapped'):
+            left, top = window['at']
+            width, height = window['size']
+            exclude(left-20, top-20, width+40, height+40)
+    if target:
+        for radius in (24, 32):
+            draw.ellipse(((target.x-x-radius)*256/w, (target.y-y-radius)*192/h,
+                          (target.x-x+radius)*256/w, (target.y-y+radius)*192/h),
+                         outline=0, width=5)
+    window = shot.window
+    return Observation((window['address'], window.get('title'), tuple(shot.origin), tuple(shot.logical_size)), image, mask)

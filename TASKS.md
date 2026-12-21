@@ -61,3 +61,14 @@ The earlier M8 IDs above refer to the already delivered app-launch hotfix.
 | M12.5 | Add bounded execution diagnostics where necessary | Completed | |
 | M12.6 | Focused acceptance testing and deployment | Completed; deployed | M12.1–M12.5 |
 | M12.7 | Fix stuck push-to-talk release and cancellation handoff | Completed; deployed | M12.6 |
+
+## M13 — Continuous interactive guidance
+
+| ID | Task | Status | Depends |
+|---|---|---|---|
+| M13.1 | Assess guided-session extension points | Completed | M12.7 |
+| M13.2 | Implement guided-session state and lifecycle | Implemented | M13.1 |
+| M13.3 | Implement efficient event-driven observation | Implemented | M13.2 |
+| M13.4 | Implement automatic guidance progression and replanning | Implemented | M13.3 |
+| M13.5 | Integrate highlights, voice and interface controls | Implemented | M13.4 |
+| M13.6 | Focused real-world validation and deployment | In progress | M13.5 |

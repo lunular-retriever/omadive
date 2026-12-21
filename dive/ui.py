@@ -36,6 +36,7 @@ from dive import desktop
 from dive.planner import respond, SYSTEM
 from dive.context import DesktopContext
 from dive.task import TaskState, history_window
+from dive.guidance import GuidedSession, requested, sample, fingerprint
 from dive.reasoning import StrataBrain, ensure_strata
 from dive.voice import Voice
 
@@ -98,6 +99,10 @@ class Assistant(QWidget):
         self.history = [{"role": "system", "content": SYSTEM}]
         self.desktop_context = DesktopContext(monitor_events=True)
         self.task = TaskState()
+        self.guide_sampling = False
+        self.guide_timer = QTimer(self)
+        self.guide_timer.timeout.connect(self.observe_guidance)
+        self.guide_timer.start(500)
         self.confirm_dialog = None
         self.pointer = Highlight()
         self.status = QLabel("Ready · Local")
@@ -110,7 +115,7 @@ class Assistant(QWidget):
         self.settings_button.clicked.connect(self.edit_settings)
         self.hide_button = QPushButton("×")
         self.hide_button.setToolTip("Hide")
-        self.hide_button.clicked.connect(self.hide)
+        self.hide_button.clicked.connect(self.hide_assistant)
         top = QHBoxLayout()
         title = QLabel("◈  Dive")
         title.setObjectName("brand")
@@ -151,6 +156,16 @@ class Assistant(QWidget):
         layout.addWidget(self.output, 1)
         layout.addLayout(row)
         layout.addLayout(bottom)
+        self.guide_controls = QWidget()
+        controls = QHBoxLayout(self.guide_controls)
+        controls.setContentsMargins(0, 0, 0, 0)
+        for label, command in (("Repeat", "repeat"), ("Pause", "pause"), ("Resume", "resume"), ("End", "end")):
+            button = QPushButton(label)
+            button.clicked.connect(lambda checked=False, cmd=command: self.guidance_control(cmd))
+            controls.addWidget(button)
+        layout.addWidget(self.guide_controls)
+        self.guide_controls.hide()
+        self.mode.currentIndexChanged.connect(lambda _: self.cancel() if self.task.guidance else None)
         self.event_pump = QTimer(self)
         self.event_pump.timeout.connect(self.process_ui_events)
         self.event_pump.start(10)
@@ -285,6 +300,7 @@ class Assistant(QWidget):
             "confirm": self.ask_confirmation,
             "point": self.show_point,
             "transcript": self.recognized,
+            "guide_sample": self.guidance_sample,
         }
         for _ in range(100):
             try:
@@ -371,13 +387,22 @@ class Assistant(QWidget):
         if connection.bytesAvailable():
             handle()
 
+    def hide_assistant(self):
+        if self.task.guidance:
+            self.guidance_control("pause")
+        else:
+            self.hide()
+
     def toggle(self):
+        if self.task.guidance and self.compact.isVisible():
+            self.expand()
+            return
         if self.compact.isVisible():
             self.compact.hide()
             self.pointer.clear()
             return
         if self.isVisible():
-            self.hide()
+            self.hide_assistant()
         else:
             self.desktop_context.remember()
             self.restore()
@@ -408,14 +433,31 @@ class Assistant(QWidget):
                 raise RuntimeError("Capture cancelled")
         if self.cancelled.is_set():
             raise RuntimeError("Capture cancelled")
+        session = self.task.guidance
+        if session:
+            active = desktop.hypr("activewindow")
+            if not session.relevant(active):
+                raise RuntimeError("Guided application is not focused")
+            shot = desktop.capture_window(active["address"], max_side=1920)
+            if desktop.hypr("activewindow").get("address") != active["address"]:
+                raise RuntimeError("Guided application changed during capture")
+            self.guide_observation = fingerprint(shot)
+            return shot
         return desktop.capture(max_side=1920)
 
     def show_point(self, point, label):
         if not self.cancelled.is_set():
+            if self.task.guidance:
+                try:
+                    if not self.task.guidance.relevant(desktop.hypr("activewindow")):
+                        return
+                except Exception:
+                    return
+                self.task.guidance.target = point
             self.pointer.show(
                 point.x,
                 point.y,
-                self.settings["highlight_seconds"],
+                30 if self.task.guidance else self.settings["highlight_seconds"],
                 getattr(self, "accent", "#7dd3fc"),
             )
 
@@ -526,21 +568,103 @@ class Assistant(QWidget):
         self.voice_request = False
         self.start_request(text)
 
-    def start_request(self, text):
+    def guidance_control(self, command):
+        session = self.task.guidance
+        if not session:
+            return
+        if command == "end":
+            self.cancel()
+        elif command == "pause":
+            self.cancel(preserve_guidance=True)
+            session.status = "Paused"
+            self.show_compact("Guidance paused")
+        elif command in {"resume", "repeat"} and not self.busy:
+            self.start_request("Show me again." if command == "repeat" else "Continue.")
+
+    def observe_guidance(self):
+        session = self.task.guidance
+        if (not session or session.status not in {"Waiting", "Away"} or self.busy
+                or self.recording or self.guide_sampling or (time.monotonic() < session.next_sample and session.revision == self.desktop_context.revision)):
+            return
+        self.guide_sampling = True
+        sample_generation = self.cancelled
+        session.revision = self.desktop_context.revision
+        def work():
+            try:
+                with desktop.cancellable(sample_generation):
+                    observation = sample(session, session.target)
+            except Exception:
+                observation = None
+            self.post_ui("guide_sample", session, observation, sample_generation)
+        threading.Thread(target=work, daemon=True).start()
+
+    def guidance_sample(self, session, observation, generation):
+        self.guide_sampling = False
+        if generation is not self.cancelled or session is not self.task.guidance or self.busy or self.recording or session.status not in {"Waiting", "Away"}:
+            return
+        session.idle_samples += 1
+        session.next_sample = time.monotonic() + (1.0 if session.candidate else min(3, 1 + session.idle_samples / 8))
+        if observation is None:
+            session.candidate = None
+            if session.status != "Away":
+                self.pointer.clear()
+                session.status = "Away"
+                print("Guidance paused: outside scope", flush=True)
+                self.set_status("Guidance paused · return to app")
+            return
+        if session.status == "Away":
+            session.status = "Waiting"
+            self.set_status("Guidance · waiting")
+            self.start_request("Reassess the guided application after returning to it.", automatic=True)
+            return
+        if session.observe(observation):
+            session.idle_samples = 0
+            print("Guidance meaningful change", flush=True)
+            self.pointer.clear()
+            self.start_request("Observe the changed interface and verify progress toward the guided objective.", automatic=True)
+
+    def start_request(self, text, automatic=False):
         self.desktop_context.remember()
+        session = self.task.guidance
+        command = text.strip().lower().rstrip(".!?")
+        if session and re.search(r"\b(?:take over|do it for me|do this for me)\b", command):
+            self.guidance_control("pause")
+            self.append_text("Switch to Action mode and explicitly request the task to let Dive operate the application.")
+            self.elide_preview(self.compact_response, "Switch to Action mode to authorize Dive to act.")
+            return
+        if session and command in {"pause", "pause guidance", "stop guiding me", "end guidance", "stop", "cancel"}:
+            self.guidance_control("pause" if command.startswith("pause") else "end")
+            return
+        if not session and self.mode.currentIndex() == 0 and requested(text):
+            snapshot = self.desktop_context.snapshot(refresh=True)
+            window = snapshot.get("active_window") or snapshot.get("activation_window")
+            if window:
+                session = GuidedSession(text, window)
+                self.task.guidance = session
+                self.guide_controls.show()
+                print("Guidance started", flush=True)
+        guided = session is not None
+        if guided:
+            self.guide_observation = None
+            self.task.guidance_update = None
+            session.status = "Observing"
+            session.target = None
+            self.voice_request = True
         self.busy = True
         self.cancelled = threading.Event()
         self.pointer.clear()
         self.hide()
         self.output.clear()
-        self.append_text("You  " + text + "\n\n")
+        if not automatic:
+            self.append_text("You  " + text + "\n\n")
         self.preview_text = ""
-        self.elide_preview(self.compact_query, "You: " + text)
+        self.elide_preview(self.compact_query, session.objective if guided else "You: " + text)
         self.compact_response.clear()
-        self.show_compact("Thinking")
-        self.history.append({"role": "user", "content": text[:12000]})
-        self.history = history_window(self.history)
-        action = self.mode.currentIndex() == 1
+        self.show_compact("Observing" if guided else "Thinking")
+        request_history = history_window(self.history + [{"role": "user", "content": text[:12000]}])
+        if not automatic:
+            self.history = request_history
+        action = self.mode.currentIndex() == 1 and not guided
         speak = self.speak.isChecked()
 
         def work():
@@ -548,6 +672,7 @@ class Assistant(QWidget):
             speech_queue = queue.Queue()
             speech_thread = None
             pending = ""
+            guided_point = None
             try:
                 ensure_strata(self.cancelled)
                 if self.cancelled.is_set():
@@ -573,7 +698,7 @@ class Assistant(QWidget):
 
                 def chunk(value):
                     nonlocal pending
-                    if self.cancelled.is_set():
+                    if self.cancelled.is_set() or guided:
                         return
                     self.post_ui("text", value)
                     if speak:
@@ -582,20 +707,45 @@ class Assistant(QWidget):
                             speech_queue.put(pending)
                             pending = ""
 
+                def mark(point, label):
+                    nonlocal guided_point
+                    if guided:
+                        guided_point = (point, label)
+                    else:
+                        self.post_ui("point", point, label)
+
                 for value in respond(
                     self.brain,
-                    self.history,
+                    request_history,
                     action,
                     self.confirm,
                     self.cancelled,
                     self.capture_screen,
-                    lambda point, label: self.post_ui("point", point, label),
+                    mark,
                     chunk,
                     lambda state: self.post_ui("status", state),
                     context=self.desktop_context,
                     task=self.task,
                 ):
                     result += value
+                if guided and not self.cancelled.is_set():
+                    with desktop.cancellable(self.cancelled):
+                        current = sample(session, guided_point[0] if guided_point else None)
+                    baseline = self.guide_observation
+                    update = self.task.guidance_update
+                    if current is None or baseline is None or current.differs(baseline):
+                        result = ""
+                        self.task.guidance_update = None
+                        if current is None:
+                            session.status = "Away"
+                    elif update and update["status"] != "unchanged":
+                        self.guide_observation = current
+                        self.post_ui("text", result)
+                        if guided_point and update["status"] == "waiting":
+                            self.post_ui("point", *guided_point)
+                        pending = result if speak else ""
+                    else:
+                        result = ""
                 if speak and not self.cancelled.is_set():
                     if pending:
                         speech_queue.put(pending)
@@ -620,15 +770,62 @@ class Assistant(QWidget):
         threading.Thread(target=work, daemon=True).start()
 
     def finish(self, text):
+        if self.cancelled.is_set():
+            text = ""
+        session = self.task.guidance
+        if session and not self.cancelled.is_set() and not self.recording and not self.pending_transcription:
+            update = getattr(self.task, "guidance_update", None)
+            if update and update["status"] != "unchanged":
+                session.instruction = update["instruction"]
+                session.expected = update["expected"]
+                session.completion = update["completion"]
+                session.uncertainty = update["uncertainty"]
+                if update["progress"]:
+                    session.completed = (session.completed + [update["progress"]])[-8:]
+                session.status = {"waiting": "Waiting", "completed": "Completed", "paused": "Paused"}[update["status"]]
+            else:
+                if session.status != "Away":
+                    session.status = "Waiting" if self.guide_observation is not None else "Paused"
+            if self.guide_observation is not None:
+                session.baseline = self.guide_observation
+            if not update and session.status != "Away" and not session.instruction and self.guide_observation is None:
+                session.status = "Paused"
+            session.candidate = None
+            session.next_sample = time.monotonic() + (5 if update and update["status"] == "unchanged" else 1)
+            if session.status == "Completed":
+                self.pointer.clear()
+                self.task.guidance = None
+                self.task.guidance_update = None
+                self.guide_observation = None
+                self.guide_controls.hide()
+            self.busy = False
+            print("Guidance status: " + session.status, flush=True)
+            if text:
+                if self.history[-1]["role"] == "assistant":
+                    self.history.append({"role": "user", "content": "The interface changed during guidance."})
+                self.history.append({"role": "assistant", "content": text})
+            self.elide_preview(self.compact_response, session.instruction)
+            self.show_compact({"Waiting": "Waiting for your action", "Paused": "Paused", "Away": "Paused · return to app", "Completed": "Guidance finished"}[session.status])
+            if session.status == "Paused":
+                self.pointer.clear()
+            if session.status == "Completed":
+                self.compact_timeout.start(12000)
+            return
         if text and not self.cancelled.is_set():
             self.history.append({"role": "assistant", "content": text})
         elif len(self.history) > 1 and self.history[-1]["role"] == "user":
             self.history.append({"role": "assistant", "content": "Task interrupted or cancelled."})
         self.busy = False
+        if self.cancelled.is_set() and not session:
+            self.guide_observation = None
+            self.task.guidance_update = None
         if self.recording:
             return
         if self.pending_transcription:
             self.begin_transcription()
+            return
+        if session and session.status == "Paused":
+            self.show_compact("Guidance paused")
             return
         self.status.setText("Cancelled" if self.cancelled.is_set() else "Ready · Local")
         if self.voice_request:
@@ -645,8 +842,17 @@ class Assistant(QWidget):
             self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
             self.restore()
 
-    def cancel(self):
+    def cancel(self, preserve_guidance=False):
+        if not preserve_guidance:
+            if self.task.guidance:
+                print("Guidance cancelled", flush=True)
+            self.task.guidance = None
+            self.task.guidance_update = None
+            self.guide_observation = None
+            self.guide_controls.hide()
         self.cancelled.set()
+        if preserve_guidance and self.task.guidance:
+            self.task.guidance.status = "Paused"
         self.record_limit.stop()
         self.compact_timeout.stop()
         self.pending_transcription = False
@@ -673,8 +879,10 @@ class Assistant(QWidget):
         if self.recording or (hold_marker is not None and not hold_marker.exists()):
             return
         self.desktop_context.remember()
+        if self.task.guidance:
+            self.task.guidance.status = "Paused"
         if self.busy:
-            self.cancel()
+            self.cancel(preserve_guidance=True)
         else:
             self.cancelled = threading.Event()
         try:
@@ -756,9 +964,10 @@ class Assistant(QWidget):
                 self.input.setText(text)
                 self.status.setText("Review transcription")
         else:
-            self.set_status("No speech recognized")
+            self.set_status("Guidance paused · no speech" if self.task.guidance else "No speech recognized")
             self.compact.show()
-            self.compact_timeout.start(6000)
+            if not self.task.guidance:
+                self.compact_timeout.start(6000)
 
     def elide_preview(self, label, text):
         label.setText(
@@ -769,7 +978,8 @@ class Assistant(QWidget):
 
     def set_status(self, state):
         self.status.setText(state)
-        self.compact_status.setText(f"{self.mode.currentText()} · {state[:55]}")
+        prefix = "Guided session" if self.task.guidance else self.mode.currentText()
+        self.compact_status.setText(f"{prefix} · {state[:55]}")
         if self.busy and not self.isVisible() and not self.confirm_dialog:
             self.compact.show()
 
@@ -813,7 +1023,7 @@ class Assistant(QWidget):
 
     def closeEvent(self, event):
         event.ignore()
-        self.hide()
+        self.hide_assistant()
 
 
 def main():

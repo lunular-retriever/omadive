@@ -26,3 +26,7 @@ Dive retains its existing Python runtime and one authenticated Strata reasoning 
 Acceptance requires actual natural-language goal completion, including verified desktop state; a model answer or successful fixture alone does not establish general installed-app visual automation.
 
 M12 acceptance adds named media status verification, desired-state operations, complete and unique tool-call dispatch, and a bounded local redacted execution trace. Visual input delivery, screen changes and final objective verification are distinct outcomes.
+
+## M13 continuous guidance
+
+Explicit walkthrough requests start an in-memory guided session within the existing Guidance runtime. The user performs the actions. Scoped, debounced desktop observations trigger the next instruction only after actual interface changes. The session tracks expected progress, completed observations and completion criteria, supports conversational follow-ups and pause/resume/end, and clears the marker on cancellation or completion. A different application or workspace pauses observation until the user returns.

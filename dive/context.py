@@ -15,7 +15,7 @@ def external(window):
 def describe(window):
     if not external(window):
         return None
-    return {key: window.get(key) for key in ('address', 'class', 'title', 'workspace', 'at', 'size')}
+    return {key: window.get(key) for key in ('address', 'class', 'title', 'workspace', 'at', 'size', 'pid')}
 
 
 class DesktopContext:
@@ -23,6 +23,7 @@ class DesktopContext:
         self.previous = None
         self._active_address = None
         self._revision = 0
+        self._guidance_revision = 0
         self._cached_revision = -1
         self._event_connected = False
         self._snapshot = None
@@ -45,6 +46,10 @@ class DesktopContext:
                         event, _, payload = line.strip().partition('>>')
                         with self._lock:
                             self._revision += 1
+                            if event in {"activewindowv2", "workspace", "workspacev2", "openwindow", "closewindow",
+                                         "windowtitle", "windowtitlev2", "movewindow", "movewindowv2",
+                                         "fullscreen", "changefloatingmode", "focusedmon", "monitoradded", "monitorremoved"}:
+                                self._guidance_revision += 1
                             if event == 'activewindowv2' and payload:
                                 self._active_address = '0x' + payload.removeprefix('0x')
         except OSError:
@@ -52,6 +57,11 @@ class DesktopContext:
             return
         finally:
             self._event_connected = False
+
+    @property
+    def revision(self):
+        with self._lock:
+            return self._guidance_revision
 
     def remember(self):
         """Called before the assistant receives focus (and on submission/PTT)."""

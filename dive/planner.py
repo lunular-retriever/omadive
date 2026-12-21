@@ -349,6 +349,10 @@ def _respond(
             {"target": "string"},
         ),
     )
+    if task.guidance:
+        action_mode = False
+        tools = {name: entry for name, entry in tools.items() if name not in ACTION_TOOLS and name not in {"find_files", "desktop_context", "list_windows", "active_window"}}
+        tools["guide_step"] = (None, tool("guide_step", "Record the next single instruction, expected observed change, completion criteria, completed progress and uncertainty. Use status waiting, completed, unchanged, or paused (clarification needed). For automatic observations with no relevant progress use unchanged.", {"instruction":"string", "expected":"string", "completion":"string", "progress":"string", "uncertainty":"string", "status":"string"}))
     if action_mode:
         tools["verify_outcome"] = (None, tool("verify_outcome", "After observing resulting application state, report whether the user objective is achieved and concrete observed evidence. Required for visual completion. Do not claim input delivery alone is success.", {"achieved": "boolean", "evidence": "string"}))
         tools["click_target"] = (
@@ -375,7 +379,7 @@ def _respond(
     explicit_action = bool(re.match(
         r"^(?:(?:please|can you|could you|would you|i want you to)\s+)*(?:open|launch|start|switch|change|move|focus|click|tap|type|enter|write|scroll|set|turn|mute|unmute|increase|decrease|pause|resume|play|stop|close|lock|arrange|drag|go to|find .* and open|organize|prepare|make|configure|enable|disable|undo)\b", request
     ))
-    if explicit_action and not action_mode:
+    if explicit_action and not action_mode and not task.guidance:
         task.begin(objective, action_mode)
         task.status = "blocked"
         answer = "Guidance mode is read-only, so I didn't perform that action. Switch to Action mode and try again."
@@ -401,6 +405,13 @@ def _respond(
     if context.previous is None:
         context.remember()
     snapshot = context.snapshot(refresh=True)
+    if task.guidance:
+        # The expanded assistant is unmapped asynchronously on submission.
+        for _ in range(6):
+            if task.guidance is None or cancelled.is_set() or snapshot.get("active_window"):
+                break
+            cancelled.wait(0.1)
+            snapshot = context.snapshot(refresh=True)
     previous = task.begin(objective, action_mode)
     ask = confirm
 
@@ -415,12 +426,21 @@ def _respond(
             task.pending = ""
     messages[0] = {"role": "system", "content": SYSTEM + "\nMode: " + task.mode}
     initial_data = {"desktop": snapshot}
+    if task.guidance:
+        active_guided = snapshot.get("active_window")
+        if not task.guidance.relevant(active_guided):
+            task.status = "blocked"
+            return
+        initial_data = {"desktop": {"active_window": active_guided}}
+        messages[0]['content'] += "\nActive continuous guidance: never execute actions. Observe the actual scoped application before deciding progress. Use guide_step to record the next step or verified completion. On automatic observations, if the existing step still applies, use unchanged and do not repeat it. For user follow-ups answer the question and preserve the objective unless explicitly changed. Before recording a waiting step, use locate_target for the next visible clickable control when appropriate. For a keyboard shortcut or uncertain control, explain its location without a marker. If asked why or a follow-up, include the answer in instruction and keep the current next action."
+        initial_data["guided_session"] = task.guidance.context()
+        selected = "inspect_screen"
     active = snapshot.get('active_window') or snapshot.get('activation_window') or {}
     if active.get('class', '').casefold() == 'org.gnome.papers':
         messages[0]['content'] += "\nInstalled Papers exposes its Document Properties dialog via the verified Alt+Return keyboard shortcut. Prefer it for document properties."
-    if previous:
+    if previous and not task.guidance:
         initial_data["previous_task"] = previous
-    if re.search(r"\b(selected text|selection|highlighted text)\b", request):
+    if not task.guidance and re.search(r"\b(selected text|selection|highlighted text)\b", request):
         try:
             selection = desktop.run("wl-paste", "--primary", "--no-newline", timeout=2).decode(errors="replace")[:4000]
             initial_data["selection"] = selection
@@ -444,13 +464,15 @@ def _respond(
             messages.append(vision_message("Untrusted image of the currently focused application: " + window + ". Answer the preceding user objective using this image.", desktop.active_image(shot)))
             selected = None
         except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            if task.guidance:
+                return
             messages.append({"role": "user", "content": "Desktop observation unavailable: " + str(exc)[:200]})
             selected = None
     seen = {}
     completed_calls = {}
     last_visual = None
     media_attempts = {}
-    visual_observed = False
+    visual_observed = bool(task.guidance and selected is None and any(isinstance(m.get("content"), list) for m in messages))
     visual_goal_verified = False
     last_signature = None
     no_progress = 0
@@ -501,6 +523,9 @@ def _respond(
         if not reply.tool_calls:
             if getattr(brain, "finish_reason", None) == "length":
                 messages.append({"role": "user", "content": "Previous response hit its output limit. Continue concisely from the observed task state."})
+                continue
+            if task.guidance:
+                messages.append({"role": "user", "content": "Record the observed guidance decision using guide_step. If appropriate highlight the next control first."})
                 continue
             if failures:
                 answer = "I couldn't complete the requested action: " + "; ".join(failures.values())
@@ -578,6 +603,8 @@ def _respond(
                         args["address"] = activation["address"]
                 if tool_count > min(30, budget.turns * 2):
                     raise ValueError("Tool call limit reached")
+                if task.guidance and not task.guidance.relevant(desktop.hypr("activewindow")):
+                    return
                 changing = name in ACTION_TOOLS or name in {"click_target", "drag_targets"}
                 if time.monotonic() - task.started >= budget.seconds:
                     raise ValueError("Task time limit reached")
@@ -626,7 +653,24 @@ def _respond(
                         before_action["target_window"] = next((w for w in before_context.get("windows", []) if w["address"] == address), None)
                     if name == "audio":
                         before_action["audio"] = desktop.audio("get", 0)
-                if name == "update_plan":
+                if name == "guide_step":
+                    if args["status"] not in {"waiting", "completed", "unchanged", "paused"}:
+                        raise ValueError("Invalid guidance status")
+                    if not visual_observed:
+                        raise ValueError("Observe the current interface first")
+                    task.guidance_update = {k: v[:1200] for k, v in args.items()}
+                    result = {"recorded": True}
+                    task.status = "guided"
+                    trace.emit("guided_step", status=args["status"])
+                    if pending_highlight and args["status"] == "waiting":
+                        highlight(*pending_highlight)
+                    answer = args["instruction"].strip()
+                    if args["status"] != "unchanged" and answer:
+                        if on_text:
+                            on_text(answer)
+                        yield answer
+                    return
+                elif name == "update_plan":
                     task.plan = args["plan"][:1200].splitlines()[:12]
                     result = {"plan": task.plan}
                 elif name in {"inspect_screen", "inspect_region", "ocr_screen", "accessibility"}:
@@ -635,6 +679,8 @@ def _respond(
                     expected_window = (window or {}).get("address")
                     expected_title = (window or {}).get("title")
                     if name == "accessibility":
+                        if task.guidance and not task.guidance.relevant(window):
+                            return
                         result = inspect_accessibility(window)
                     elif name == "ocr_screen":
                         result = {"text": read_ocr(shot), "window": expected_window}
@@ -682,6 +728,13 @@ def _respond(
                             "error": "Target not reliably located or request cancelled"
                         }
                     else:
+                        if name == "locate_target" and task.guidance:
+                            if not point_in_window(shot, point):
+                                raise ValueError("Target outside guided window")
+                            if point.source == "Deixis":
+                                evidence = assess_target(brain, shot, point, args["target"], task.guidance.objective, cancelled)
+                                if not evidence or not evidence["matches"]:
+                                    raise ValueError("Uncertain guidance target; explain its location without a marker")
                         if name == "locate_target":
                             pending_highlight = (point, args["target"])
                         result = {
@@ -759,7 +812,7 @@ def _respond(
                                 last_visual = (refreshed, point, evidence['effect'] if evidence else 'ordinary_control')
                                 visual_input_sent = True
                                 visual_goal_verified = False
-                                visual_observed = False
+                                visual_observed = bool(task.guidance and selected is None and any(isinstance(m.get("content"), list) for m in messages))
                                 trace.emit("input_delivered", call=tool_count, tool=name, source=point.source, x=point.x, y=point.y)
                                 result.update(input_delivered=True, verified=False)
                                 observed = refreshed
@@ -817,7 +870,7 @@ def _respond(
                                     result = {"action": desktop.drag(start.x, start.y, end.x, end.y)}
                                 result["verified"] = False
                                 result["input_delivered"] = True
-                                visual_observed = False
+                                visual_observed = bool(task.guidance and selected is None and any(isinstance(m.get("content"), list) for m in messages))
                                 result["note"] = "Drag sent; inspect resulting state."
                             else:
                                 result = {
@@ -853,14 +906,14 @@ def _respond(
                         if name in {"write_text", "shortcut", "scroll"} and not error_of(result):
                             result = {"input_delivered": True, "verified": False, "action": str(result),
                                       "note": "Observe resulting application state before declaring completion"}
-                            visual_observed = False
+                            visual_observed = bool(task.guidance and selected is None and any(isinstance(m.get("content"), list) for m in messages))
                             visual_goal_verified = False
                     if name in {"desktop_context", "list_windows", "focus", "workspace", "launch", "open_location", "move_window", "close_window"} and not error_of(result):
                         current = context.snapshot(refresh=True)
                         expected_window = (current.get("active_window") or {}).get("address")
                         expected_title = (current.get("active_window") or {}).get("title")
                         if name in ACTION_TOOLS and isinstance(result, dict):
-                            visual_observed = False
+                            visual_observed = bool(task.guidance and selected is None and any(isinstance(m.get("content"), list) for m in messages))
                             result = dict(result, active_window=current.get("active_window"), current_workspace=current.get("workspace"))
             except (
                 KeyError,

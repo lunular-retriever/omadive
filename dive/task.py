@@ -31,6 +31,8 @@ class TaskState:
     pending: str = ''
     summary: str = ''
     started: float = 0
+    guidance: object = None
+    guidance_update: dict | None = None
 
     def begin(self, objective, action):
         previous = self.context() if self.objective else None
