@@ -81,8 +81,9 @@ class M12Tests(unittest.TestCase):
             brain.timeout = 10
             brain._close_lock = Lock()
             brain._closed = False
-            brain._client = httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, text=payload)))
-            with patch.object(StrataBrain, '_payload', return_value={}):
+            brain._client = httpx.Client()
+            client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200, text=payload)))
+            with patch.object(StrataBrain, '_payload', return_value={}), patch('dive.reasoning.httpx.AsyncClient', return_value=client):
                 reply = brain.stream_plan([], [], Event(), lambda _: None)
             brain.close()
             if finish == 'tool_calls':

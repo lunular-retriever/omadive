@@ -60,3 +60,4 @@ The earlier M8 IDs above refer to the already delivered app-launch hotfix.
 | M12.4 | Improve real-world visual interaction reliability | Completed; limits documented | M12.2, M12.3 |
 | M12.5 | Add bounded execution diagnostics where necessary | Completed | |
 | M12.6 | Focused acceptance testing and deployment | Completed; deployed | M12.1–M12.5 |
+| M12.7 | Fix stuck push-to-talk release and cancellation handoff | Completed; deployed | M12.6 |

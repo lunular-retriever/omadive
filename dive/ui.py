@@ -48,6 +48,15 @@ SOCKET = str(
 )
 
 
+def global_hold_marker():
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    signature = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+    if runtime and signature:
+        chord = re.sub(r"[^a-zA-Z0-9]", "_", "SUPER + CTRL + ALT + V")
+        return Path(runtime) / "hypr" / signature / ("omarchy-held-" + chord)
+    return None
+
+
 class Assistant(QWidget):
     def __init__(self):
         super().__init__()
@@ -78,11 +87,13 @@ class Assistant(QWidget):
         self.cancelled = threading.Event()
         self.busy = False
         self.recording = False
+        self.hold_marker = None
+        self.record_started = 0.0
         self.pending_transcription = False
         self.pending_audio = []
         self.record_limit = QTimer(self)
         self.record_limit.setSingleShot(True)
-        self.record_limit.timeout.connect(self.end_ptt)
+        self.record_limit.timeout.connect(lambda: self.end_ptt("watchdog"))
         self.brain = None
         self.history = [{"role": "system", "content": SYSTEM}]
         self.desktop_context = DesktopContext(monitor_events=True)
@@ -280,6 +291,8 @@ class Assistant(QWidget):
                 name, args = self.ui_events.get_nowait()
             except queue.Empty:
                 return
+            if self.cancelled.is_set() and name in {"text", "status", "point", "restore"}:
+                continue
             handler = handlers.get(name)
             if handler is not None:
                 handler(*args)
@@ -346,9 +359,9 @@ class Assistant(QWidget):
             elif command == "cancel":
                 self.cancel()
             elif command == "ptt-start":
-                self.start_ptt()
+                self.start_ptt(hold_marker=global_hold_marker())
             elif command == "ptt-stop":
-                self.end_ptt()
+                self.end_ptt("global release")
             elif command == "show":
                 if not self.isVisible():
                     self.toggle()
@@ -378,6 +391,9 @@ class Assistant(QWidget):
         self.raise_()
 
     def hide_for_capture(self, event):
+        if self.cancelled.is_set():
+            event.set()
+            return
         self.pointer.clear()
         self.hide()
         self.compact.hide()
@@ -386,7 +402,11 @@ class Assistant(QWidget):
     def capture_screen(self):
         ready = threading.Event()
         self.post_ui("capture", ready)
-        if not ready.wait(2) or self.cancelled.is_set():
+        deadline = time.monotonic() + 2
+        while not ready.wait(0.05):
+            if self.cancelled.is_set() or time.monotonic() >= deadline:
+                raise RuntimeError("Capture cancelled")
+        if self.cancelled.is_set():
             raise RuntimeError("Capture cancelled")
         return desktop.capture(max_side=1920)
 
@@ -500,7 +520,7 @@ class Assistant(QWidget):
 
     def submit(self):
         text = self.input.text().strip()
-        if not text or self.busy:
+        if not text or self.busy or self.recording:
             return
         self.input.clear()
         self.voice_request = False
@@ -631,21 +651,26 @@ class Assistant(QWidget):
         self.compact_timeout.stop()
         self.pending_transcription = False
         self.pending_audio = []
-        self.voice.stop()
+        was_recording = self.recording
         self.recording = False
+        self.hold_marker = None
+        try:
+            self.voice.stop()
+        except Exception as exc:
+            print(f"PTT stop error: {type(exc).__name__}", flush=True)
+        if was_recording:
+            print("PTT cancelled", flush=True)
         self.pointer.clear()
         if self.confirm_dialog:
             self.confirm_dialog.reject()
-        if self.brain:
-            try:
-                self.brain.close()
-            except Exception:
-                pass
+        # The request worker observes cancellation and closes its own transport.
+        # Closing a synchronous HTTP connection from the GUI thread could leave
+        # the worker blocked waiting for data until the full network timeout.
         self.set_status("Cancelled")
         self.compact.hide()
 
-    def start_ptt(self, on_screen=False):
-        if self.recording:
+    def start_ptt(self, on_screen=False, hold_marker=None):
+        if self.recording or (hold_marker is not None and not hold_marker.exists()):
             return
         self.desktop_context.remember()
         if self.busy:
@@ -660,23 +685,40 @@ class Assistant(QWidget):
             self.preview_text = ""
             self.voice.start()
             self.recording = True
+            self.hold_marker = hold_marker
+            self.record_started = time.monotonic()
             self.record_limit.start(30000)
+            print(f"PTT started; prior task pending={self.busy}", flush=True)
             self.status.setText("Listening · microphone on")
             if on_screen:
                 self.set_status("Listening · microphone on")
             else:
                 self.show_compact("Listening")
         except Exception as exc:
-            self.status.setText("Microphone unavailable: " + str(exc)[:100])
+            self.hold_marker = None
+            self.set_status("Microphone unavailable: " + str(exc)[:100])
+            print(f"PTT start error: {type(exc).__name__}", flush=True)
 
-    def end_ptt(self):
+    def end_ptt(self, reason="button release"):
         if not self.recording:
             return
         self.record_limit.stop()
         self.recording = False
-        self.pending_audio = self.voice.take_audio()
+        self.hold_marker = None
+        duration = time.monotonic() - self.record_started
+        try:
+            self.pending_audio = self.voice.take_audio()
+        except Exception as exc:
+            self.pending_audio = []
+            self.pending_transcription = False
+            self.set_status("Microphone capture failed")
+            print(f"PTT capture error: {type(exc).__name__}", flush=True)
+            return
         self.pending_transcription = True
-        if not self.busy:
+        print(f"PTT released ({reason}); {duration:.2f}s; prior task pending={self.busy}", flush=True)
+        if self.busy:
+            self.set_status("Microphone off · waiting for previous task")
+        else:
             self.begin_transcription()
 
     def begin_transcription(self):
@@ -685,6 +727,7 @@ class Assistant(QWidget):
         self.cancelled = threading.Event()
         self.busy = True
         self.show_compact("Transcribing")
+        print("PTT transcription started", flush=True)
 
         def work():
             try:
@@ -696,6 +739,7 @@ class Assistant(QWidget):
         threading.Thread(target=work, daemon=True).start()
 
     def recognized(self, text):
+        print(f"PTT transcription finished; speech detected={bool(text)}; cancelled={self.cancelled.is_set()}", flush=True)
         self.busy = False
         if self.pending_transcription:
             self.begin_transcription()
@@ -730,6 +774,10 @@ class Assistant(QWidget):
             self.compact.show()
 
     def update_wave(self):
+        if self.recording and self.hold_marker is not None and not self.hold_marker.exists():
+            # Omarchy removes the hold marker before invoking the release command.
+            # Recover a lost socket message or a release racing microphone startup.
+            self.end_ptt("hold marker released")
         if self.recording:
             height = min(7, int(self.voice.level * 70) + 1)
             glyphs = "▁▂▃▄▅▆▇█"

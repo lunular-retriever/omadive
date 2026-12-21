@@ -76,9 +76,9 @@ class Voice:
         self.mic.open()
 
     def close_mic(self):
-        if self.mic:
-            self.mic.close()
-            self.mic = None
+        mic, self.mic = self.mic, None
+        if mic:
+            mic.close()
 
     def take_audio(self):
         self.close_mic()

@@ -676,7 +676,7 @@ def _respond(
                         if not all(side in args for side in ('left', 'top', 'right', 'bottom')):
                             raise ValueError("Supply all four normalized region sides")
                         grounding_shot = desktop.region_capture(shot, *(args[side] for side in ('left', 'top', 'right', 'bottom')))
-                    point = locate(grounding_shot, args["target"])
+                    point = locate(grounding_shot, args["target"], cancelled=cancelled)
                     if point is None or cancelled.is_set():
                         result = {
                             "error": "Target not reliably located or request cancelled"
@@ -786,8 +786,8 @@ def _respond(
                                 result['action'] = "Click delivered; inspect attached state and use verify_outcome when the objective is achieved" if visual_observed else "Click delivered; observation failed. Inspect again without repeating input."
                 elif name == "drag_targets" and action_mode:
                     shot = capture_screen()
-                    start = locate(shot, args["start"])
-                    end = locate(shot, args["end"]) if not cancelled.is_set() else None
+                    start = locate(shot, args["start"], cancelled=cancelled)
+                    end = locate(shot, args["end"], cancelled=cancelled) if not cancelled.is_set() else None
                     if (
                         not start
                         or not end

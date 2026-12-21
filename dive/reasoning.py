@@ -9,6 +9,7 @@ from pathlib import Path
 
 import httpx
 from localdive.providers import OpenAICompatBrain
+from dive.local_http import run_cancellable
 
 BASE_URL = "http://127.0.0.1:18281/v1"
 MODEL = "qwen4-35b-a3b"
@@ -105,52 +106,58 @@ class StrataBrain(OpenAICompatBrain):
         text = []
         generated_chars = 0
         remaining = max(1, getattr(self, "deadline", time.monotonic() + self.timeout) - time.monotonic())
-        with self._client.stream(
-            "POST", f"{BASE_URL}/chat/completions", json=payload, timeout=min(self.timeout, remaining)
-        ) as response:
-            response.raise_for_status()
-            for line in response.iter_lines():
-                if cancelled.is_set():
-                    break
-                if time.monotonic() >= getattr(self, "deadline", float("inf")):
-                    self.finish_reason = "length"
-                    break
-                if not line.startswith("data:"):
-                    continue
-                raw = line[5:].strip()
-                if raw == "[DONE]":
-                    break
-                data = json.loads(raw)
-                self.last_usage = (data.get("usage") or {}).get("completion_tokens", self.last_usage)
-                choices = data.get("choices", [])
-                if not choices:
-                    continue
-                self.finish_reason = choices[0].get("finish_reason") or self.finish_reason
-                delta = choices[0].get("delta", {})
-                generated_chars += len(delta.get("reasoning_content") or delta.get("reasoning") or "")
-                if content := delta.get("content"):
-                    text.append(content)
-                    generated_chars += len(content)
-                    on_text(content)
-                for part in delta.get("tool_calls") or []:
-                    entry = calls.setdefault(
-                        part.get("index", 0),
-                        {
-                            "id": "",
-                            "type": "function",
-                            "function": {"name": "", "arguments": ""},
-                        },
-                    )
-                    fragment = part.get("id") or ""
-                    # Some compatible servers repeat the full identifier on
-                    # subsequent deltas. Preserve it; concatenate true fragments.
-                    if fragment and fragment != entry["id"]:
-                        entry["id"] += fragment
-                    fn = part.get("function") or {}
-                    for key in ("name", "arguments"):
-                        value = fn.get(key) or ""
-                        entry["function"][key] += value
-                        generated_chars += len(value)
+        async def receive():
+            nonlocal generated_chars
+            async with httpx.AsyncClient(headers=self._client.headers, trust_env=False,
+                                         timeout=min(self.timeout, remaining)) as client:
+                async with client.stream(
+                    "POST", f"{BASE_URL}/chat/completions", json=payload
+                ) as response:
+                    response.raise_for_status()
+                    async for line in response.aiter_lines():
+                        if cancelled.is_set():
+                            break
+                        if time.monotonic() >= getattr(self, "deadline", float("inf")):
+                            self.finish_reason = "length"
+                            break
+                        if not line.startswith("data:"):
+                            continue
+                        raw = line[5:].strip()
+                        if raw == "[DONE]":
+                            break
+                        data = json.loads(raw)
+                        self.last_usage = (data.get("usage") or {}).get("completion_tokens", self.last_usage)
+                        choices = data.get("choices", [])
+                        if not choices:
+                            continue
+                        self.finish_reason = choices[0].get("finish_reason") or self.finish_reason
+                        delta = choices[0].get("delta", {})
+                        generated_chars += len(delta.get("reasoning_content") or delta.get("reasoning") or "")
+                        if content := delta.get("content"):
+                            text.append(content)
+                            generated_chars += len(content)
+                            on_text(content)
+                        for part in delta.get("tool_calls") or []:
+                            entry = calls.setdefault(
+                                part.get("index", 0),
+                                {
+                                    "id": "",
+                                    "type": "function",
+                                    "function": {"name": "", "arguments": ""},
+                                },
+                            )
+                            fragment = part.get("id") or ""
+                            # Some compatible servers repeat the full identifier on
+                            # subsequent deltas. Preserve it; concatenate true fragments.
+                            if fragment and fragment != entry["id"]:
+                                entry["id"] += fragment
+                            fn = part.get("function") or {}
+                            for key in ("name", "arguments"):
+                                value = fn.get(key) or ""
+                                entry["function"][key] += value
+                                generated_chars += len(value)
+
+        run_cancellable(receive, cancelled, min(self.timeout, remaining))
         if not self.last_usage:
             self.last_usage = max(1, generated_chars // 3)
         # A truncated, cancelled or unterminated stream must never dispatch a

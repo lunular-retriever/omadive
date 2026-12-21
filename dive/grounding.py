@@ -13,6 +13,7 @@ from localdive.grounding.deixis import build_deixis_prompt
 from localdive.providers.openai_compat import vision_message
 
 from dive.desktop import Capture, active_capture
+from dive.local_http import run_cancellable
 
 
 @dataclass(frozen=True)
@@ -124,7 +125,7 @@ def parse_point(shot, result):
     )
 
 
-def locate(shot: Capture, target: str, *, use_ocr=True):
+def locate(shot: Capture, target: str, *, use_ocr=True, cancelled=None):
     if not target.strip() or len(target) > 250:
         raise ValueError("Invalid target description")
     shot = active_capture(shot)
@@ -141,30 +142,35 @@ def locate(shot: Capture, target: str, *, use_ocr=True):
         if match:
             candidates.append(match.group(1).strip("\"' "))
         for label in candidates:
+            if cancelled is not None and cancelled.is_set():
+                raise RuntimeError("Cancelled")
             found = accessibility_target(shot, label)
             if found:
                 return found
         for label in candidates:
+            if cancelled is not None and cancelled.is_set():
+                raise RuntimeError("Cancelled")
             found = ocr_target(shot, label)
             if found:
                 return found
     image = shot.image.copy()
     image.thumbnail((1280, 1280))
-    with httpx.Client(timeout=60, trust_env=False) as client:
-        response = client.post(
-            "http://127.0.0.1:18284/v1/chat/completions",
-            json={
-                "model": "deixis-0.8b",
-                "messages": [
-                    vision_message(build_deixis_prompt(target), image, image_first=True)
-                ],
-                "max_tokens": 128,
-                "temperature": 0,
-                "chat_template_kwargs": {"enable_thinking": False},
-            },
-        )
-        response.raise_for_status()
-    content = response.json()["choices"][0]["message"]["content"]
+    async def ground():
+        async with httpx.AsyncClient(timeout=60, trust_env=False) as client:
+            response = await client.post(
+                "http://127.0.0.1:18284/v1/chat/completions",
+                json={
+                    "model": "deixis-0.8b",
+                    "messages": [vision_message(build_deixis_prompt(target), image, image_first=True)],
+                    "max_tokens": 128,
+                    "temperature": 0,
+                    "chat_template_kwargs": {"enable_thinking": False},
+                },
+            )
+            response.raise_for_status()
+            return response.json()["choices"][0]["message"]["content"]
+
+    content = run_cancellable(ground, cancelled, 60)
     try:
         return parse_point(shot, json.loads(content))
     except (ValueError, TypeError):
