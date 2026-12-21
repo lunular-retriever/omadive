@@ -84,3 +84,17 @@ The earlier M8 IDs above refer to the already delivered app-launch hotfix.
 | M14.5 | Speech output and perceived latency | Completed | M14.4 |
 | M14.6 | Guidance, task coordination and UI controls | Completed | M14.2 |
 | M14.7 | Focused testing and deployment | Deployed; physical acoustic acceptance remains | M14.6 |
+
+## M15 — Real-world usability and agent quality
+
+| ID | Task | Status | Depends |
+|---|---|---|---|
+| M15.1 | Diagnose actual user-reported failures | Completed (retained evidence) | M14 |
+| M15.2 | Desktop-wide contextual observation | In progress | M15.1 |
+| M15.3 | Improve visual grounding and target recovery | In progress | M15.2 |
+| M15.4 | Improve task execution and budget management | In progress | M15.1 |
+| M15.5 | Installed application discovery and native navigation | Pending | M15.1 |
+| M15.6 | Correct excessive keyboard and visual approvals | Pending | M15.1 |
+| M15.7 | Implement readable floating response and guidance bubbles | Pending | M15.2 |
+| M15.8 | Improve response conciseness and guided interaction | Pending | M15.7 |
+| M15.9 | Real-world acceptance validation and deployment | Pending | M15.2–8 |

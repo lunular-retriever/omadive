@@ -1,6 +1,7 @@
 """Native Hyprland capture and narrow structured operations."""
 
 import io
+import os
 import json
 import re
 import subprocess
@@ -92,22 +93,30 @@ class Capture:
         )
 
 
-def capture(max_side=1280):
-    monitor = next(m for m in hypr("monitors") if m["focused"])
+def monitor_geometry(monitor):
     width, height = monitor["width"], monitor["height"]
     if monitor["transform"] % 2:
         width, height = height, width
-    logical = (round(width / monitor["scale"]), round(height / monitor["scale"]))
-    active = hypr("activewindow")
-    image = Image.open(io.BytesIO(run("grim", "-o", monitor["name"], "-"))).convert(
-        "RGB"
-    )
-    image.thumbnail((max_side, max_side))
-    if hypr("activewindow").get("address") != active.get("address"):
+    return (monitor["x"], monitor["y"], round(width / monitor["scale"]),
+            round(height / monitor["scale"]))
+
+
+def capture(max_side=None, monitor_name=None):
+    """Capture a monitor at native resolution unless a caller requests resizing."""
+    monitor = next((m for m in hypr("monitors")
+                    if m["name"] == monitor_name or (monitor_name is None and m["focused"])), None)
+    if monitor is None:
+        raise ValueError("Monitor unavailable")
+    x, y, width, height = monitor_geometry(monitor)
+    active = hypr("activewindow") if monitor_name is None else None
+    image = Image.open(io.BytesIO(run("grim", "-o", monitor["name"], "-"))).convert("RGB")
+    if max_side:
+        image.thumbnail((max_side, max_side))
+    if active and hypr("activewindow").get("address") != active.get("address"):
         raise RuntimeError("Active window changed during capture; observe again")
-    if active.get("class") == "omarchy-dive":
+    if active and active.get("class") == "omarchy-dive":
         active = None
-    return Capture(image, (monitor["x"], monitor["y"]), logical, active)
+    return Capture(image, (x, y), (width, height), active)
 
 
 def active_capture(shot):
@@ -123,7 +132,7 @@ def active_capture(shot):
     right = min(iw, round((x + w - shot.origin[0]) * iw / lw))
     bottom = min(ih, round((y + h - shot.origin[1]) * ih / lh))
     if right <= left or bottom <= top:
-        return shot
+        raise ValueError("Window is outside the captured monitor")
     origin = (shot.origin[0] + round(left * lw / iw),
               shot.origin[1] + round(top * lh / ih))
     size = (round((right-left) * lw / iw), round((bottom-top) * lh / ih))
@@ -149,7 +158,7 @@ def active_image(shot):
 
 def windows():
     return [
-        {k: w.get(k) for k in ("address", "class", "title", "workspace", "at", "size", "pid")}
+        {k: w.get(k) for k in ("address", "class", "title", "workspace", "at", "size", "pid", "monitor", "floating", "fullscreen", "hidden")}
         for w in hypr("clients")
         if w.get("mapped") and w.get("class") != "omarchy-dive"
     ]
@@ -200,7 +209,10 @@ def shortcut(keys):
     modifiers = {"CTRL": "ctrl", "ALT": "alt", "SHIFT": "shift", "SUPER": "logo"}
     selected = [modifiers[part.upper()] for part in parts[:-1]]
     args = [argument for mod in selected for argument in ("-M", mod)]
-    args += ["-k", parts[-1]]
+    key = {"enter": "Return", "return": "Return", "escape": "Escape", "tab": "Tab",
+           "up": "Up", "down": "Down", "left": "Left", "right": "Right",
+           "pageup": "Page_Up", "pagedown": "Page_Down", "home": "Home", "end": "End"}.get(parts[-1].casefold(), parts[-1])
+    args += ["-k", key]
     args += [argument for mod in reversed(selected) for argument in ("-m", mod)]
     run("wtype", *args)
     return "Shortcut sent"
@@ -225,21 +237,47 @@ def drag(x, y, end_x, end_y):
     return "Dragged pointer"
 
 
-def capture_window(address, max_side=1920):
-    if not isinstance(address, str) or not re.fullmatch(r"0x[0-9a-fA-F]+", address):
-        raise ValueError("Invalid window address")
-    window = next((w for w in windows() if w["address"] == address), None)
-    if window is None:
-        raise ValueError("Window no longer exists")
-    x, y = window["at"]
-    width, height = window["size"]
-    if width <= 0 or height <= 0:
-        raise ValueError("Window is not visible")
-    image = Image.open(
-        io.BytesIO(run("grim", "-g", f"{x},{y} {width}x{height}", "-"))
-    ).convert("RGB")
-    image.thumbnail((max_side, max_side))
-    return Capture(image, (x, y), (width, height), window)
+def visible_window(window, monitors):
+    return not window.get("hidden") and any(
+        window.get("monitor") == m.get("id") and window["workspace"]["id"] in
+        {m["activeWorkspace"]["id"], m.get("specialWorkspace", {}).get("id", 0)}
+        for m in monitors
+    )
+
+
+def overlaps(first, second):
+    x, y = first["at"]
+    w, h = first["size"]
+    a, b = second["at"]
+    c, d = second["size"]
+    return x < a+c and a < x+w and y < b+d and b < y+h
+
+
+def capture_window(address, max_side=None):
+    address = resolve_window(address)
+    items = windows()
+    window = next((w for w in items if w["address"] == address), None)
+    monitors = hypr("monitors")
+    if not window or not visible_window(window, monitors):
+        raise ValueError("Window is on an invisible workspace or minimized")
+    active = hypr("activewindow")
+    # Hyprland clients does not guarantee stacking order. Reject ambiguous
+    # overlapping windows instead of attributing another application's pixels.
+    if active.get("address") != address and any(
+        w["address"] != address and visible_window(w, monitors) and overlaps(window, w)
+        for w in items
+    ):
+        raise ValueError("Window overlaps another visible application; its contents may be occluded")
+    monitor = next(m for m in monitors if m["id"] == window["monitor"])
+    shot = capture(monitor_name=monitor["name"])
+    shot = Capture(shot.image, shot.origin, shot.logical_size, window)
+    current = next((w for w in windows() if w["address"] == address), None)
+    if current != window:
+        raise RuntimeError("Window changed during capture; observe again")
+    shot = active_capture(shot)
+    if max_side:
+        shot.image.thumbnail((max_side, max_side))
+    return shot
 
 
 def current_workspace():
@@ -305,14 +343,14 @@ def workspace(number):
         raise ValueError("Workspace number must be 1–99, next or previous")
     dispatch(f'hl.dsp.focus({{workspace="{number}"}})')
     wait_state(lambda: current_workspace() == number, "Workspace switch")
-    return {"workspace": number}
+    return {"workspace": number, "verified": True}
 
 
 def focus(address):
     address = resolve_window(address)
     dispatch(f'hl.dsp.focus({{window="address:{address}"}})')
     wait_state(lambda: hypr("activewindow").get("address") == address, "Window focus")
-    return {"focused": address}
+    return {"focused": address, "verified": True}
 
 
 def move_window(address, number):
@@ -332,52 +370,85 @@ def move_window(address, number):
     return {"window": address, "workspace": number}
 
 
-def applications():
+def application_entries():
     import configparser
+    import shlex
 
     result = {}
-    for folder in (
-        Path("/usr/share/applications"),
-        Path.home() / ".local/share/applications",
-    ):
+    folders = [Path(p) / "applications" for p in os.environ.get(
+        "XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":")]
+    folders = list(reversed(folders)) + [Path(os.environ.get(
+        "XDG_DATA_HOME", Path.home() / ".local/share")) / "applications"]
+    for folder in folders:
         for path in folder.glob("*.desktop"):
             parser = configparser.ConfigParser(interpolation=None, strict=False)
             try:
                 parser.read(path, encoding="utf-8")
                 entry = parser["Desktop Entry"]
-                if (
-                    entry.get("Type") == "Application"
-                    and entry.get("NoDisplay", "false") != "true"
-                    and entry.get("Hidden", "false") != "true"
-                ):
-                    result[path.name] = entry.get("Name", path.stem)
-            except (configparser.Error, KeyError, UnicodeError):
+                if entry.get("Hidden", "false").lower() == "true":
+                    result.pop(path.name, None)
+                    continue
+                if entry.get("Type") != "Application" or entry.get("NoDisplay", "false").lower() == "true":
+                    continue
+                executable = shlex.split(entry.get("Exec", ""))
+                result[path.name] = {
+                    "name": entry.get("Name", path.stem),
+                    "generic": entry.get("GenericName", ""),
+                    "class": entry.get("StartupWMClass", ""),
+                    "executable": Path(executable[0]).name if executable else "",
+                    "browser": "WebBrowser" in entry.get("Categories", "").split(";"),
+                    "accepts_url": any(code in entry.get("Exec", "") for code in ("%u", "%U")),
+                }
+            except (configparser.Error, KeyError, UnicodeError, ValueError):
                 continue
     return result
+
+
+def applications():
+    return {key: entry["name"] for key, entry in application_entries().items()}
+
+
+def application_aliases(key, entry):
+    return {value.casefold() for value in (key, key.removesuffix(".desktop"),
+            entry["name"], entry["generic"], entry["class"], entry["executable"]) if value}
+
+
+def resolve_application(name):
+    query = name.strip().casefold()
+    if not query:
+        raise ValueError("Application name required")
+    entries = application_entries()
+    exact = [key for key, entry in entries.items() if query in application_aliases(key, entry)]
+    # Prefer the visible application name to a generic category.
+    named = [key for key in exact if entries[key]["name"].casefold() == query]
+    matches = named or exact or [key for key, entry in entries.items()
+                                if any(query in alias for alias in application_aliases(key, entry))]
+    if len(matches) != 1:
+        raise ValueError("Application missing or ambiguous; inspect installed applications")
+    key = matches[0]
+    return key, entries[key]
 
 
 def launch(desktop_id):
     if not isinstance(desktop_id, str):
         raise ValueError("Application name required")
-    apps = applications()
-    query = desktop_id.casefold()
-    exact = [
-        key
-        for key, name in apps.items()
-        if query in (
-            key.casefold(),
-            key.removesuffix(".desktop").casefold(),
-            name.casefold(),
-        )
-    ]
-    matches = exact
-    if not matches:
-        matches = [key for key, name in apps.items() if query in name.casefold()]
-    if len(matches) != 1:
-        raise ValueError("Application missing or ambiguous; list applications")
-    key = matches[0]
-    app_name = apps[key]
+    key, entry = resolve_application(desktop_id)
+    app_name = entry["name"]
     identifier = key.removesuffix(".desktop")
+    aliases = application_aliases(key, entry)
+
+    def matching_window():
+        matches = [w for w in windows() if w["class"].casefold() in aliases
+                   or w["title"].casefold() == app_name.casefold()]
+        active = hypr("activewindow").get("address")
+        return next((w for w in matches if w["address"] == active), matches[0] if matches else None)
+
+    existing = matching_window()
+    if existing:
+        if hypr("activewindow").get("address") != existing["address"]:
+            focus(existing["address"])
+        return {"success": True, "launched": app_name, "window": existing["address"],
+                "workspace": current_workspace(), "verified": True, "already_satisfied": True}
     try:
         # Desktop applications are long-lived; never wait for their process to
         # exit as if it were a short-lived IPC command.
@@ -392,15 +463,7 @@ def launch(desktop_id):
     except OSError as exc:
         raise RuntimeError(f"Could not launch {app_name}: {exc}") from exc
     for _ in range(50):
-        match = next(
-            (
-                w
-                for w in windows()
-                if identifier.casefold() in w["class"].casefold()
-                or w["title"].casefold() == app_name.casefold()
-            ),
-            None,
-        )
+        match = matching_window()
         if match:
             if hypr("activewindow").get("address") != match["address"]:
                 focus(match["address"])
@@ -415,12 +478,13 @@ def launch(desktop_id):
     }
 
 
-def open_location(location):
+def open_location(location, application=None):
     from urllib.parse import urlparse
 
     if not isinstance(location, str) or not location or len(location) > 2048:
         raise ValueError("Invalid location")
-    if urlparse(location).scheme in ("https", "http"):
+    url = urlparse(location)
+    if url.scheme in ("https", "http") and url.netloc:
         target = location
     else:
         target = Path(location).expanduser()
@@ -435,12 +499,18 @@ def open_location(location):
         target = str(target)
     before = {w["address"]: w["title"] for w in windows()}
     check_cancelled()
-    process = subprocess.Popen(["xdg-open", target], stdin=subprocess.DEVNULL,
+    command = ["xdg-open", target]
+    if application:
+        key, entry = resolve_application(application)
+        if url.scheme not in {"https", "http"} or not entry["browser"] or not entry["accepts_url"]:
+            raise ValueError("Named application must be an installed web browser accepting URLs")
+        command = ["gtk-launch", key.removesuffix(".desktop"), target]
+    process = subprocess.Popen(command, stdin=subprocess.DEVNULL,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                start_new_session=True)
     workspace_id = current_workspace()
-    name = Path(target).name.casefold()
-    stem = Path(target).stem.casefold()
+    name = (url.hostname or Path(target).name).casefold()
+    stem = Path(target).stem.casefold() if not url.hostname else name
     for _ in range(50):
         active = hypr("activewindow")
         title = active.get("title", "").casefold()
@@ -570,6 +640,22 @@ def resolve_player(player):
     if len(matches) != 1:
         raise ValueError("Intended media player unavailable or ambiguous; inspect media_players, launch the intended app if needed, or use visual fallback")
     return matches[0]
+
+
+def discover_player(player, operation):
+    try:
+        return resolve_player(player)
+    except ValueError:
+        if operation != "play" or player.casefold().strip() in {"", "current"}:
+            raise
+        # Resolve installed entries before launching anything. No browser guess.
+        launch(player)
+        for _ in range(30):
+            try:
+                return resolve_player(player)
+            except ValueError:
+                pause(.2)
+        raise ValueError("Opened the intended app, but its media player is unavailable; inspect the application")
 
 
 def media(operation, player="current"):

@@ -46,6 +46,7 @@ class GuidedSession:
     uncertainty: str = ''
     completed: list = field(default_factory=list)
     target: object = None
+    bubble_bounds: tuple | None = None
     last_highlighted_control: str = ""
     baseline: Observation | None = None
     candidate: Observation | None = None
@@ -103,10 +104,10 @@ def sample(session, target=None):
     active = desktop.hypr('activewindow')
     if not session.relevant(active):
         return None
-    shot = desktop.capture_window(active['address'], max_side=1920)
+    shot = desktop.capture_window(active['address'])
     if desktop.hypr('activewindow').get('address') != active['address']:
         return None
-    observation = fingerprint(shot, target)
+    observation = fingerprint(shot, target, session.bubble_bounds)
     if target and target.source == "AT-SPI":
         from dive.grounding import inspect_accessibility
         try:
@@ -120,7 +121,7 @@ def sample(session, target=None):
     return observation
 
 
-def fingerprint(shot, target=None):
+def fingerprint(shot, target=None, bubble_bounds=None):
     image = shot.image.convert('L').resize((256, 192))
     mask = Image.new('L', image.size, 255)
     draw = ImageDraw.Draw(mask)
@@ -137,6 +138,8 @@ def fingerprint(shot, target=None):
             left, top = window['at']
             width, height = window['size']
             exclude(left-20, top-20, width+40, height+40)
+    if bubble_bounds:
+        exclude(*bubble_bounds)
     if target:
         for radius in (24, 32):
             draw.ellipse(((target.x-x-radius)*256/w, (target.y-y-radius)*192/h,

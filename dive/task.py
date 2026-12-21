@@ -58,7 +58,7 @@ class TaskState:
     def record(self, name, args, result):
         # Store compact outcomes and identifiers only; never raw image or text input.
         safe_args = {k: v for k, v in args.items() if k not in ('text', 'question', 'query')}
-        if name in ('inspect_screen', 'inspect_region', 'read_selection', 'accessibility', 'ocr_screen'):
+        if name in ('inspect_screen', 'inspect_window', 'inspect_desktop', 'compare_windows', 'inspect_region', 'read_selection', 'accessibility', 'ocr_screen'):
             result = {'observed': not isinstance(result, dict) or not result.get('error')}
         entry = {'tool': name, 'arguments': safe_args, 'result': compact(result, 800)}
         self.results.append(entry)

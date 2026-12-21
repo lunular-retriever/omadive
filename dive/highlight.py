@@ -9,8 +9,10 @@ from dive import desktop
 class Highlight:
     def __init__(self):
         self.process = None
+        self.bounds = None
 
     def clear(self):
+        self.bounds = None
         if self.process is not None:
             if self.process.poll() is None:
                 self.process.terminate()
@@ -21,7 +23,7 @@ class Highlight:
                     self.process.wait()
             self.process = None
 
-    def show(self, x, y, duration=6, color="#7dd3fc"):
+    def show(self, x, y, duration=6, color="#7dd3fc", instruction="", background="#20242c", foreground="#f2f4f8"):
         self.clear()
         for monitor in desktop.hypr("monitors"):
             width, height = monitor["width"], monitor["height"]
@@ -34,6 +36,16 @@ class Highlight:
                 break
         else:
             return
+        # Fixed width with enough height for a wrapped single-step instruction.
+        logical_width, logical_height = round(width / monitor["scale"]), round(height / monitor["scale"])
+        px, py = x - monitor["x"], y - monitor["y"]
+        bubble_width = min(360, logical_width - 32)
+        bubble_height = min(160, logical_height - 32)
+        bx = max(16, min(logical_width - bubble_width - 16, px - bubble_width // 2))
+        by = py + 46 if py + 46 + bubble_height <= logical_height - 16 else py - 46 - bubble_height
+        by = max(16, min(logical_height - bubble_height - 16, by))
+        if instruction:
+            self.bounds = (monitor["x"] + bx, monitor["y"] + by, bubble_width, bubble_height)
         self.process = subprocess.Popen(
             ["quickshell", "-p", str(Path(__file__).parent / "overlay/highlight.qml")],
             env=dict(
@@ -41,7 +53,11 @@ class Highlight:
                 DIVE_HIGHLIGHT_X=str(x - monitor["x"]),
                 DIVE_HIGHLIGHT_Y=str(y - monitor["y"]),
                 DIVE_HIGHLIGHT_MONITOR=monitor["name"],
-                DIVE_HIGHLIGHT_MS=str(int(max(1, min(30, duration)) * 1000)),
+                DIVE_HIGHLIGHT_MS=str(int(max(1, min(90, duration)) * 1000)),
+                DIVE_GUIDE_TEXT=instruction,
+                DIVE_GUIDE_X=str(bx), DIVE_GUIDE_Y=str(by),
+                DIVE_GUIDE_WIDTH=str(bubble_width), DIVE_GUIDE_HEIGHT=str(bubble_height),
+                DIVE_GUIDE_BG=background, DIVE_GUIDE_FG=foreground,
                 DIVE_HIGHLIGHT_COLOR=color,
             ),
             stdout=subprocess.DEVNULL,

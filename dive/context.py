@@ -15,7 +15,7 @@ def external(window):
 def describe(window):
     if not external(window):
         return None
-    return {key: window.get(key) for key in ('address', 'class', 'title', 'workspace', 'at', 'size', 'pid', 'floating')}
+    return {key: window.get(key) for key in ('address', 'class', 'title', 'workspace', 'at', 'size', 'pid', 'floating', 'monitor', 'fullscreen', 'hidden')}
 
 
 class DesktopContext:
@@ -87,6 +87,9 @@ class DesktopContext:
             windows = [describe(w) for w in desktop.windows() if external(w)]
             active = describe(desktop.hypr('activewindow'))
             monitors = desktop.hypr('monitors')
+            for window in windows:
+                window['visible'] = desktop.visible_window(window, monitors)
+            windows.sort(key=lambda w: not w['visible'])
             previous = next((w for w in windows if w['address'] == self.previous), None)
             result = {
                 'workspace': next((m['activeWorkspace']['id'] for m in monitors if m['focused']), None),
@@ -94,7 +97,7 @@ class DesktopContext:
                 'activation_window': previous,
                 'windows': windows[:24],
                 'window_count': len(windows),
-                'monitors': [{k: m.get(k) for k in ('name', 'x', 'y', 'width', 'height', 'scale', 'focused', 'activeWorkspace')} for m in monitors],
+                'monitors': [{k: m.get(k) for k in ('id', 'name', 'x', 'y', 'width', 'height', 'scale', 'transform', 'focused', 'activeWorkspace', 'specialWorkspace')} for m in monitors],
             }
         except (OSError, RuntimeError, ValueError, desktop.subprocess.SubprocessError):
             result = {'error': 'Desktop context unavailable'}

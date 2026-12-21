@@ -21,7 +21,7 @@ SAFE_KEYS = {
     'ctrl+l', 'ctrl+t', 'ctrl+tab', 'ctrl+shift+tab', 'ctrl+a', 'ctrl+c',
     'ctrl+f', 'ctrl+z', 'ctrl+shift+z', 'ctrl+shift+t', 'alt+left', 'alt+right',
     'tab', 'shift+tab', 'escape', 'up', 'down', 'left', 'right', 'pageup',
-    'pagedown', 'home', 'end', 'f5', 'f11',
+    'pagedown', 'home', 'end', 'f5', 'f11', 'alt+f', 'alt+e', 'ctrl+comma',
 }
 
 
@@ -47,6 +47,19 @@ def confirmation_reason(name, args, window=None, point=None, request='', evidenc
         # Installed Papers registers Alt+Return for read-only Document Properties.
         if (window or {}).get('class', '').casefold() == 'org.gnome.papers' and keys == 'alt+return':
             return None
+        # Calculator keyboard entry is local arithmetic. Keep global shortcuts,
+        # clipboard operations outside the ordinary allowlist, and terminals gated.
+        if re.search(r"^(?:omacalc|calculator|org\.gnome\.calculator|kcalc)$", str((window or {}).get("class", "")), re.I) and re.fullmatch(
+                r"(?:[0-9a-f]|return|enter|equal|plus|minus|asterisk|slash|period|decimal|backspace|delete|kp_[a-z0-9]+|ctrl\+(?:r|h|m|backspace))", keys):
+            return None
+        if keys in {"return", "enter", "kp_enter"}:
+            if RISK.search(context) or HIGH_CONSEQUENCE_CONTEXT.search(context):
+                return "sensitive_application"
+            if evidence and (RISK.search(evidence.get("nearby", "")) or HIGH_CONSEQUENCE_CONTEXT.search(evidence.get("nearby", ""))):
+                return "potential_consequence"
+            if evidence and evidence.get("effect") == "ordinary_dialog":
+                return None
+            return "confirmation_control"
         if keys not in SAFE_KEYS:
             return 'unrecognized_shortcut'
         return None

@@ -206,7 +206,8 @@ class Assistant(QWidget):
         self.compact.setWindowTitle("Omarchy Dive Compact")
         self.compact.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.compact.setObjectName("compact")
-        self.compact.setFixedSize(420, 90)
+        self.compact.setFixedWidth(520)
+        self.compact.setMinimumHeight(90)
         compact_layout = QHBoxLayout(self.compact)
         compact_layout.setContentsMargins(14, 8, 10, 8)
         self.wave = QLabel("▂▃▅▃▂")
@@ -228,7 +229,9 @@ class Assistant(QWidget):
         self.compact_query.setWordWrap(False)
         self.compact_response = QLabel("")
         self.compact_response.setObjectName("compactResponse")
-        self.compact_response.setWordWrap(False)
+        self.compact_response.setWordWrap(True)
+        self.compact_response.setMinimumWidth(280)
+        self.compact_response.setMaximumWidth(330)
         detail.addWidget(self.compact_status)
         detail.addWidget(self.compact_query)
         detail.addWidget(self.compact_response)
@@ -288,13 +291,15 @@ class Assistant(QWidget):
                 for k in ("background", "foreground", "accent", "lighter_background")
             ]
             self.accent = accent
+            self.bubble_background, self.bubble_foreground = bg, fg
             style = f"""
                 QWidget {{ background: {bg}; color: {fg}; font-size: 13px; font-family: sans-serif; }}
                 QWidget#assistant, QWidget#compact {{ background: {bg}; border-radius: 16px; }}
                 QLabel#brand {{ font-size: 21px; font-weight: 700; color: {accent}; }}
                 QLabel#wave {{ color: {accent}; font-size: 24px; font-weight: 700; min-width: 62px; }}
                 QLabel#compactStatus {{ font-size: 13px; font-weight: 600; color: {accent}; }}
-                QLabel#compactQuery, QLabel#compactResponse {{ font-size: 12px; }}
+                QLabel#compactQuery {{ font-size: 12px; }}
+                QLabel#compactResponse {{ font-size: 15px; padding-top: 5px; }}
                 QPlainTextEdit {{ background: {alt}; border: 0; border-radius: 12px; padding: 14px; font-size: 14px; selection-background-color: {accent}; }}
                 QLineEdit {{ background: {alt}; border: 0; border-radius: 10px; padding: 10px; font-size: 14px; }}
                 QComboBox {{ background: {alt}; border: 0; border-radius: 9px; padding: 6px 12px; }}
@@ -497,7 +502,7 @@ class Assistant(QWidget):
             if self.conversation_capture and not self.isVisible():
                 self.compact.show()
 
-    def capture_screen(self):
+    def capture_screen(self, window_address=None, monitor_name=None):
         ready = threading.Event()
         generation = self.cancelled
         self.post_ui("capture", ready)
@@ -514,12 +519,12 @@ class Assistant(QWidget):
                 if not session.relevant(active):
                     raise RuntimeError("Guided application is not focused")
                 with desktop.cancellable(generation):
-                    shot = desktop.capture_window(active["address"], max_side=1920)
+                    shot = desktop.capture_window(active["address"])
                     if desktop.hypr("activewindow").get("address") != active["address"]:
                         raise RuntimeError("Guided application changed during capture")
                 self.guide_observation = fingerprint(shot)
                 return shot
-            return desktop.capture(max_side=1920)
+            return desktop.capture_window(window_address) if window_address else desktop.capture(monitor_name=monitor_name)
         finally:
             self.post_ui("capture_done", generation)
 
@@ -533,12 +538,19 @@ class Assistant(QWidget):
                     return
                 self.task.guidance.target = point
                 self.task.guidance.last_highlighted_control = (point.label or label)[:200]
+            update = self.task.guidance_update or {}
+            instruction = (update.get("instruction") or self.task.guidance.instruction) if self.task.guidance else ""
             self.pointer.show(
-                point.x,
-                point.y,
-                30 if self.task.guidance else self.settings["highlight_seconds"],
+                point.x, point.y,
+                75 if self.task.guidance else self.settings["highlight_seconds"],
                 getattr(self, "accent", "#7dd3fc"),
+                instruction=instruction,
+                background=getattr(self, "bubble_background", "#20242c"),
+                foreground=getattr(self, "bubble_foreground", "#f2f4f8"),
             )
+            if self.task.guidance:
+                self.task.guidance.bubble_bounds = self.pointer.bounds
+                self.elide_preview(self.compact_response, instruction)
 
     def confirm(self, name, args):
         if self.cancelled.is_set():
@@ -743,6 +755,7 @@ class Assistant(QWidget):
                 self.guide_controls.show()
                 print("Guidance started", flush=True)
         guided = session is not None
+        previous_target = session.target if session else None
         if guided:
             self.guide_timer.start(500)
             self.guide_observation = None
@@ -859,6 +872,9 @@ class Assistant(QWidget):
                         pending = result if speak else ""
                     else:
                         result = ""
+                        if update and update["status"] == "unchanged" and previous_target:
+                            session.target = previous_target
+                            self.post_ui("point", previous_target, session.last_highlighted_control)
                 if not self.cancelled.is_set():
                     verified_reply = result
                 if speak and not self.cancelled.is_set() and not speech_disabled.is_set() and pending:
@@ -952,7 +968,7 @@ class Assistant(QWidget):
                 self.guide_timer.stop()
                 self.pointer.clear()
             if session.status == "Completed":
-                self.compact_timeout.start(12000)
+                self.compact_timeout.start(20000)
             return
         if text and not self.cancelled.is_set():
             self.history.append({"role": "assistant", "content": text})
@@ -974,7 +990,7 @@ class Assistant(QWidget):
         self.status.setText("Cancelled" if self.cancelled.is_set() else "Ready · Local")
         if self.voice_request:
             self.set_status(
-                (self.task.status.capitalize() + " · expand for full reply")
+                (self.task.status.capitalize())
                 if not self.cancelled.is_set()
                 else "Cancelled"
             )
@@ -983,7 +999,7 @@ class Assistant(QWidget):
             if self.conversation_capture:
                 self.set_status("Listening")
             self.compact.show()
-            self.compact_timeout.start(12000)
+            self.compact_timeout.start(20000)
         else:
             if self.conversation_capture:
                 self.set_status("Listening")
@@ -1283,6 +1299,12 @@ class Assistant(QWidget):
                 self.compact_timeout.start(6000)
 
     def elide_preview(self, label, text):
+        if label is self.compact_response:
+            # Show complete ordinary replies and guidance. Longer explanations
+            # remain fully available in the expanded conversation.
+            label.setText(text if len(text) <= 460 else text[:430].rsplit(" ", 1)[0] + "…\nExpand to read the full reply.")
+            self.compact.adjustSize()
+            return
         label.setText(
             label.fontMetrics().elidedText(
                 " ".join(text.split()), Qt.TextElideMode.ElideRight, 225 if self.conversation else 245
@@ -1339,6 +1361,7 @@ class Assistant(QWidget):
         self.compact_timeout.stop()
         self.hide()
         self.set_status(state)
+        self.compact.adjustSize()
         self.compact.show()
 
     def hideEvent(self, event):

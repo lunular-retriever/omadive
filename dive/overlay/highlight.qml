@@ -21,6 +21,33 @@ ShellRoot {
             WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
             WlrLayershell.namespace: "omarchy-dive-highlight"
             Rectangle {
+                visible: instruction.text.length > 0
+                x: Number(Quickshell.env("DIVE_GUIDE_X"))
+                y: Number(Quickshell.env("DIVE_GUIDE_Y"))
+                width: Number(Quickshell.env("DIVE_GUIDE_WIDTH"))
+                height: Math.min(Number(Quickshell.env("DIVE_GUIDE_HEIGHT")), instruction.implicitHeight + 44)
+                radius: 16
+                color: Quickshell.env("DIVE_GUIDE_BG") || "#20242c"
+                border.width: 1
+                border.color: Quickshell.env("DIVE_HIGHLIGHT_COLOR") || "#7dd3fc"
+                Text {
+                    anchors { left: parent.left; top: parent.top; margins: 14 }
+                    text: "DIVE  ·  YOUR TURN"
+                    font.pixelSize: 11
+                    font.weight: Font.DemiBold
+                    color: Quickshell.env("DIVE_HIGHLIGHT_COLOR") || "#7dd3fc"
+                }
+                Text {
+                    id: instruction
+                    anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 14; rightMargin: 14; topMargin: 30 }
+                    text: Quickshell.env("DIVE_GUIDE_TEXT")
+                    textFormat: Text.PlainText
+                    font.pixelSize: 16
+                    color: Quickshell.env("DIVE_GUIDE_FG") || "#f2f4f8"
+                    wrapMode: Text.Wrap
+                }
+            }
+            Rectangle {
                 x: root.px - 24; y: root.py - 24
                 width: 48; height: 48; radius: 24
                 color: "transparent"; border.width: 3; border.color: Quickshell.env("DIVE_HIGHLIGHT_COLOR") || "#7dd3fc"
