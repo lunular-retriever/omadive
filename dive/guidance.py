@@ -12,7 +12,7 @@ from dive.authorization import HIGH_CONSEQUENCE_CONTEXT
 
 
 def requested(text):
-    return bool(re.search(r'\b(?:walk me through|guide me through|guide me step by step|help me (?:configure|set up|enable|disable|change|find|locate)|step[- ]by[- ]step)\b', text, re.I))
+    return bool(re.search(r'\b(?:walk me through|guide me through|guide me step by step|help me (?:configure|set up|enable|disable|change)|step[- ]by[- ]step)\b', text, re.I))
 
 
 @dataclass
@@ -37,6 +37,8 @@ class Observation:
 class GuidedSession:
     objective: str
     window: dict
+    other_windows: frozenset = field(default_factory=frozenset)
+    parent: dict | None = None
     status: str = 'Starting'
     instruction: str = ''
     expected: str = ''
@@ -50,11 +52,30 @@ class GuidedSession:
     revision: int = -1
     idle_samples: int = 0
 
+    @classmethod
+    def from_activation(cls, objective, window, windows):
+        others = [w for w in windows if w["address"] != window["address"]]
+        # A floating welcome/settings dialog may have a different app class
+        # from its unique same-process document window (e.g. LibreOffice).
+        parents = [w for w in others if window.get("floating") and window.get("pid")
+                   and w.get("pid") == window["pid"]
+                   and w.get("workspace", {}).get("id") == window.get("workspace", {}).get("id")]
+        parent = parents[0] if len(parents) == 1 else None
+        return cls(objective, window, frozenset(w["address"] for w in others), parent)
+
     def relevant(self, window):
-        return bool(window and not HIGH_CONSEQUENCE_CONTEXT.search((window.get('class') or '') + ' ' + (window.get('title') or '')) and window.get('workspace', {}).get('id') == self.window.get('workspace', {}).get('id')
-                    and window.get('class') == self.window.get('class')
-                    and (window.get('address') == self.window.get('address')
-                         or (self.window.get('pid') and window.get('pid') == self.window.get('pid'))))
+        if not window or not window.get("address") or HIGH_CONSEQUENCE_CONTEXT.search((window.get("class") or "") + " " + (window.get("title") or "")):
+            return False
+        if window.get("workspace", {}).get("id") != self.window.get("workspace", {}).get("id"):
+            return False
+        if self.window.get("pid") and window.get("pid") != self.window["pid"]:
+            return False
+        parent = self.parent or {}
+        if window.get("address") in {self.window["address"], parent.get("address")}:
+            return True
+        return bool(self.window.get("pid") and window.get("address") not in self.other_windows
+                    and (window.get("class") in {self.window.get("class"), parent.get("class")}
+                         or window.get("floating")))
 
     def observe(self, sample):
         if self.baseline is None:

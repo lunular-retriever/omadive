@@ -39,7 +39,11 @@ class TaskState:
         continuation = bool(previous and re.match(
             r"^(?:actually|continue|resume|undo|try another|what went wrong|now|next|instead)\b",
             objective.strip(), re.I))
-        self.root_objective = self.root_objective if continuation else objective
+        if self.guidance:
+            self.root_objective = self.guidance.objective
+            continuation = True
+        else:
+            self.root_objective = self.root_objective if continuation else objective
         self.objective = objective
         self.mode = 'Action' if action else 'Guidance'
         self.status = 'running'
@@ -63,7 +67,8 @@ class TaskState:
     def context(self):
         return {'objective': self.objective, 'root_objective': self.root_objective, 'mode': self.mode, 'status': self.status,
                 'plan': self.plan, 'recent_results': self.results[-10:],
-                'pending': self.pending, 'summary': self.summary[:1200]}
+                'pending': self.pending, 'summary': self.summary[:1200],
+                **({'guidance': self.guidance.context()} if self.guidance else {})}
 
 
 def compact(value, limit=6000):

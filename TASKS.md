@@ -67,8 +67,8 @@ The earlier M8 IDs above refer to the already delivered app-launch hotfix.
 | ID | Task | Status | Depends |
 |---|---|---|---|
 | M13.1 | Assess guided-session extension points | Completed | M12.7 |
-| M13.2 | Implement guided-session state and lifecycle | Implemented | M13.1 |
-| M13.3 | Implement efficient event-driven observation | Implemented | M13.2 |
-| M13.4 | Implement automatic guidance progression and replanning | Implemented | M13.3 |
-| M13.5 | Integrate highlights, voice and interface controls | Implemented | M13.4 |
-| M13.6 | Focused real-world validation and deployment | In progress | M13.5 |
+| M13.2 | Implement guided-session state and lifecycle | Completed | M13.1 |
+| M13.3 | Implement efficient event-driven observation | Completed | M13.2 |
+| M13.4 | Implement automatic guidance progression and replanning | Completed | M13.3 |
+| M13.5 | Integrate highlights, voice and interface controls | Completed | M13.4 |
+| M13.6 | Focused real-world validation and deployment | Deployed; physical voice/shortcut acceptance remains | M13.5 |

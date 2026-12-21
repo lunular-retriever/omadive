@@ -102,7 +102,6 @@ class Assistant(QWidget):
         self.guide_sampling = False
         self.guide_timer = QTimer(self)
         self.guide_timer.timeout.connect(self.observe_guidance)
-        self.guide_timer.start(500)
         self.confirm_dialog = None
         self.pointer = Highlight()
         self.status = QLabel("Ready · Local")
@@ -438,9 +437,10 @@ class Assistant(QWidget):
             active = desktop.hypr("activewindow")
             if not session.relevant(active):
                 raise RuntimeError("Guided application is not focused")
-            shot = desktop.capture_window(active["address"], max_side=1920)
-            if desktop.hypr("activewindow").get("address") != active["address"]:
-                raise RuntimeError("Guided application changed during capture")
+            with desktop.cancellable(self.cancelled):
+                shot = desktop.capture_window(active["address"], max_side=1920)
+                if desktop.hypr("activewindow").get("address") != active["address"]:
+                    raise RuntimeError("Guided application changed during capture")
             self.guide_observation = fingerprint(shot)
             return shot
         return desktop.capture(max_side=1920)
@@ -639,12 +639,13 @@ class Assistant(QWidget):
             snapshot = self.desktop_context.snapshot(refresh=True)
             window = snapshot.get("active_window") or snapshot.get("activation_window")
             if window:
-                session = GuidedSession(text, window)
+                session = GuidedSession.from_activation(text, window, snapshot.get("windows", []))
                 self.task.guidance = session
                 self.guide_controls.show()
                 print("Guidance started", flush=True)
         guided = session is not None
         if guided:
+            self.guide_timer.start(500)
             self.guide_observation = None
             self.task.guidance_update = None
             session.status = "Observing"
@@ -693,8 +694,9 @@ class Assistant(QWidget):
                         except Exception as exc:
                             self.post_ui("status", "Speech error: " + str(exc)[:100])
 
-                    speech_thread = threading.Thread(target=say, daemon=True)
-                    speech_thread.start()
+                    if not guided:
+                        speech_thread = threading.Thread(target=say, daemon=True)
+                        speech_thread.start()
 
                 def chunk(value):
                     nonlocal pending
@@ -740,13 +742,21 @@ class Assistant(QWidget):
                             session.status = "Away"
                     elif update and update["status"] != "unchanged":
                         self.guide_observation = current
-                        self.post_ui("text", result)
                         if guided_point and update["status"] == "waiting":
                             self.post_ui("point", *guided_point)
+                        repeated = automatic and update["status"] == "waiting" and result.strip().casefold() == session.instruction.strip().casefold()
+                        if repeated:
+                            update["status"] = "unchanged"
+                            result = ""
+                        else:
+                            self.post_ui("text", result)
                         pending = result if speak else ""
                     else:
                         result = ""
-                if speak and not self.cancelled.is_set():
+                if speak and not self.cancelled.is_set() and (not guided or pending):
+                    if guided:
+                        speech_thread = threading.Thread(target=say, daemon=True)
+                        speech_thread.start()
                     if pending:
                         speech_queue.put(pending)
                     speech_queue.put(None)
@@ -793,6 +803,7 @@ class Assistant(QWidget):
             session.candidate = None
             session.next_sample = time.monotonic() + (5 if update and update["status"] == "unchanged" else 1)
             if session.status == "Completed":
+                self.guide_timer.stop()
                 self.pointer.clear()
                 self.task.guidance = None
                 self.task.guidance_update = None
@@ -807,6 +818,7 @@ class Assistant(QWidget):
             self.elide_preview(self.compact_response, session.instruction)
             self.show_compact({"Waiting": "Waiting for your action", "Paused": "Paused", "Away": "Paused · return to app", "Completed": "Guidance finished"}[session.status])
             if session.status == "Paused":
+                self.guide_timer.stop()
                 self.pointer.clear()
             if session.status == "Completed":
                 self.compact_timeout.start(12000)
@@ -851,6 +863,7 @@ class Assistant(QWidget):
             self.guide_observation = None
             self.guide_controls.hide()
         self.cancelled.set()
+        self.guide_timer.stop()
         if preserve_guidance and self.task.guidance:
             self.task.guidance.status = "Paused"
         self.record_limit.stop()
@@ -881,6 +894,7 @@ class Assistant(QWidget):
         self.desktop_context.remember()
         if self.task.guidance:
             self.task.guidance.status = "Paused"
+            self.guide_timer.stop()
         if self.busy:
             self.cancel(preserve_guidance=True)
         else:

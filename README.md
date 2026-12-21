@@ -106,6 +106,14 @@ This stops and removes the two assistant services, launcher and desktop entry, a
 - Shortcut config `~/.config/hypr/bindings.lua`, managed block `BEGIN OMARCHY DIVE` / `END OMARCHY DIVE`.
 - Assets under `artifacts/` and dependencies under `.venv/` in this repository. These are ignored by Git.
 
+## Continuous guidance
+
+In Guidance mode, focus the application you want help with and say or type “Walk me through this” or “Help me configure the audio settings in this application.” Dive gives one interface-specific instruction, highlights a reliable target when available, and waits while you interact. After a meaningful, settled change it automatically observes the scoped application and reassesses the objective. Ordinary questions and one-off highlights remain on demand.
+
+The compact bar shows the session status. Expand it for Repeat, Pause, Resume and End controls. You can also use hold-to-talk (Super+Ctrl+Alt+V) to ask follow-up questions, repeat, pause or continue. Say “Stop guiding me,” use End, or press Super+Ctrl+Escape to cancel immediately. If you switch to another application or workspace, observation pauses until you return to the guided application. Switching to Action mode ends the session; explicitly request any action you want Dive to perform.
+
+Guided highlights use the existing click-through surface with a bounded 30-second lifetime. The lightweight observer keeps a small in-memory visual fingerprint and optionally checks the accessible target's state. It reacts to relevant Hyprland events and compares settled window samples with adaptive sampling while idle. Only meaningful changes trigger Strata. Continuous guidance is scoped to the original application/workspace and newly opened same-process windows and a unique same-process parent of a floating dialog; sensitive contexts and previously open unrelated windows are excluded. Tiny transient changes or permanently animated regions can be missed. If a necessary transition is missed, say “Continue” to request a fresh observation.
+
 ## Troubleshooting and known limitations
 
 - Run `omarchy-dive doctor` and `omarchy-dive status`. Use `journalctl --user -u omarchy-dive.service -n 30` for startup diagnostics. If Strata is unavailable, use its existing `strata status` / `strata start` commands. Avoid manually interrupting another user's inference request.

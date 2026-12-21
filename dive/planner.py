@@ -431,8 +431,9 @@ def _respond(
         if not task.guidance.relevant(active_guided):
             task.status = "blocked"
             return
+        trace.emit("guided_observation", status="scoped")
         initial_data = {"desktop": {"active_window": active_guided}}
-        messages[0]['content'] += "\nActive continuous guidance: never execute actions. Observe the actual scoped application before deciding progress. Use guide_step to record the next step or verified completion. On automatic observations, if the existing step still applies, use unchanged and do not repeat it. For user follow-ups answer the question and preserve the objective unless explicitly changed. Before recording a waiting step, use locate_target for the next visible clickable control when appropriate. For a keyboard shortcut or uncertain control, explain its location without a marker. If asked why or a follow-up, include the answer in instruction and keep the current next action."
+        messages[0]['content'] += "\nActive continuous guidance: never execute actions. The user performs the actions; verify objective completion based on observed state even without any Dive-executed input. Observe the actual scoped application before deciding progress. Use guide_step to record the next step or verified completion. On automatic observations, if the existing step still applies, use unchanged and do not repeat it. For user follow-ups answer the question and preserve the objective unless explicitly changed. Before recording a waiting step, use locate_target for the next visible clickable control when appropriate. For a keyboard shortcut or uncertain control, explain its location without a marker. Only say highlighted when locate_target actually succeeded. Give one concise next action, using observed labels. Avoid guessing shortcuts or adding unrelated instructions after verified completion. If asked why or a follow-up, include the answer in instruction and keep the current next action."
         initial_data["guided_session"] = task.guidance.context()
         selected = "inspect_screen"
     active = snapshot.get('active_window') or snapshot.get('activation_window') or {}
@@ -658,6 +659,8 @@ def _respond(
                         raise ValueError("Invalid guidance status")
                     if not visual_observed:
                         raise ValueError("Observe the current interface first")
+                    if args["status"] != "unchanged" and not args["instruction"].strip():
+                        raise ValueError("Provide a concise instruction or completion message")
                     task.guidance_update = {k: v[:1200] for k, v in args.items()}
                     result = {"recorded": True}
                     task.status = "guided"

@@ -15,7 +15,7 @@ def external(window):
 def describe(window):
     if not external(window):
         return None
-    return {key: window.get(key) for key in ('address', 'class', 'title', 'workspace', 'at', 'size', 'pid')}
+    return {key: window.get(key) for key in ('address', 'class', 'title', 'workspace', 'at', 'size', 'pid', 'floating')}
 
 
 class DesktopContext:

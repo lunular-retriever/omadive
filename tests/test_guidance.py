@@ -28,8 +28,9 @@ class GuidanceTests(unittest.TestCase):
         self.assertFalse(requested('Highlight Settings'))
 
     def test_scope_and_sensitive_context(self):
-        session = GuidedSession('Configure audio', window())
+        session = GuidedSession('Configure audio', window(), frozenset({'0x3'}))
         self.assertTrue(session.relevant(window('0x2')))
+        self.assertFalse(session.relevant(window('0x3')))
         self.assertFalse(session.relevant(window(workspace=3)))
         self.assertFalse(session.relevant(window(title='Password')))
         with patch('dive.desktop.hypr', return_value=window(workspace=3)), patch('dive.desktop.capture_window') as capture:
@@ -55,3 +56,19 @@ class GuidanceTests(unittest.TestCase):
         self.assertFalse(after.differs(before))
         after.key = ('0x2',)
         self.assertTrue(after.differs(before))
+
+    def test_existing_task_keeps_guided_objective_on_followup(self):
+        from dive.task import TaskState
+        task = TaskState(guidance=GuidedSession('Configure audio', window()))
+        task.begin('Why?', False)
+        self.assertEqual(task.root_objective, 'Configure audio')
+        self.assertEqual(task.context()['guidance']['objective'], 'Configure audio')
+
+    def test_unique_dialog_parent_scope(self):
+        modal = {**window('0x2'), 'class': 'dialog', 'floating': True}
+        parent = window('0x1')
+        session = GuidedSession.from_activation('Configure audio', modal, [modal, parent])
+        self.assertTrue(session.relevant(parent))
+        ambiguous = GuidedSession.from_activation('Configure audio', modal, [modal, parent, window('0x3')])
+        self.assertFalse(ambiguous.relevant(parent))
+        self.assertFalse(session.relevant({**parent, 'pid': 43}))
