@@ -79,3 +79,14 @@ class Highlight:
             return
         self.show(monitor["x"], monitor["y"], duration, color, text,
                   background, foreground, marker=False, header=header)
+
+    def show_marked_reply(self, text):
+        """Keep a live one-off marker when its accompanying reply arrives."""
+        if not self.key or not self.process or self.process.poll() is not None:
+            return False
+        x, y, duration, color, _, background, foreground, marker, header = self.key
+        if not marker:
+            return False
+        instruction = text if len(text) <= 220 else text[:200].rsplit(" ", 1)[0] + "…"
+        self.show(x, y, duration, color, instruction, background, foreground, marker=True, header=header)
+        return True

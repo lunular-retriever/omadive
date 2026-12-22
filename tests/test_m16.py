@@ -9,6 +9,7 @@ from PIL import Image, ImageDraw
 from dive import desktop
 from dive.grounding import Target, accessibility_target, target_unchanged
 from dive.planner import explicit_checked
+from dive.highlight import Highlight
 
 
 def element(name, box, checked=False):
@@ -69,3 +70,11 @@ class M16Tests(unittest.TestCase):
             self.assertLess(time.monotonic() - started, 1.5)
         finally:
             timer.cancel()
+
+    def test_one_off_reply_preserves_live_marker(self):
+        highlight = Highlight()
+        highlight.process = SimpleNamespace(poll=lambda: None)
+        highlight.key = (30, 40, 6, '#fff', '', '#000', '#fff', True, 'DIVE')
+        with patch.object(highlight, 'show') as show:
+            self.assertTrue(highlight.show_marked_reply('Select the switch.'))
+            show.assert_called_once_with(30, 40, 6, '#fff', 'Select the switch.', '#000', '#fff', marker=True, header='DIVE')

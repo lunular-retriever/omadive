@@ -98,3 +98,15 @@ The earlier M8 IDs above refer to the already delivered app-launch hotfix.
 | M15.7 | Implement readable floating response and guidance bubbles | Completed; visually inspected live | M15.2 |
 | M15.8 | Improve response conciseness and guided interaction | Completed; live F passed | M15.7 |
 | M15.9 | Real-world acceptance validation and deployment | Completed; deployed, human re-rating pending | M15.2–8 |
+
+## M16 — Visual intelligence and resource optimization
+
+| ID | Task | Status | Depends |
+|---|---|---|---|
+| M16.1 | Diagnose remaining visual failures | Completed | M15 |
+| M16.2 | Establish a compact real-world grounding baseline | Completed (12 targets) | M16.1 |
+| M16.3 | Improve visual representation and localization | Completed; live validation | M16.1 |
+| M16.4 | Evaluate Qwen grounding and one stronger specialized configuration | Completed; Q6 selected | M16.2 |
+| M16.5 | Optimize resource allocation and assess an optional desktop profile | Completed; no profile justified | M16.1 |
+| M16.6 | Improve state-dependent visual execution | Completed; switch and reversal verified | M16.3 |
+| M16.7 | Real-world validation and deployment | Completed; deployed, human re-rating pending | M16.3–M16.6 |

@@ -1326,11 +1326,12 @@ class Assistant(QWidget):
             return
         preview = text if waiting or len(text) <= 460 else text[:430].rsplit(" ", 1)[0] + "…\nExpand to read the full reply."
         try:
-            self.pointer.show_response(preview, 75 if waiting else 20,
-                getattr(self, "accent", "#7dd3fc"),
-                getattr(self, "bubble_background", "#20242c"),
-                getattr(self, "bubble_foreground", "#f2f4f8"),
-                "DIVE  ·  YOUR TURN" if waiting else "DIVE")
+            if self.task.guidance or not self.pointer.show_marked_reply(preview):
+                self.pointer.show_response(preview, 75 if waiting else 20,
+                    getattr(self, "accent", "#7dd3fc"),
+                    getattr(self, "bubble_background", "#20242c"),
+                    getattr(self, "bubble_foreground", "#f2f4f8"),
+                    "DIVE  ·  YOUR TURN" if waiting else "DIVE")
             self.compact_response.hide()
             self.compact.setFixedHeight(90)
             if waiting and self.task.guidance:

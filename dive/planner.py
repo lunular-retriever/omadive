@@ -590,7 +590,7 @@ def _respond(
                 refreshed = capture_screen(window_address=pending_window["address"])
             # Compare the same observation scope, regardless of which capture
             # function supplied the original screenshot.
-            return (same_window(pending_shot, refreshed)
+            return (not cancelled.is_set() and same_window(pending_shot, refreshed)
                     and target_unchanged(desktop.active_capture(pending_shot), desktop.active_capture(refreshed), pending_highlight[0]))
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
             return False
@@ -994,6 +994,9 @@ def _respond(
                                     observations.append(vision_message("Target uncertain; inspect the current window and choose a more specific target", desktop.active_image(shot)))
                                     raise ValueError("Visual target could not be reconciled with the application; inspect a specific region or clarify")
                             if evidence:
+                                if (desired is not None and not native_state
+                                        and evidence['state'] not in {'satisfied', 'needs_change'}):
+                                    raise ValueError("The requested control state is uncertain; observe or clarify before acting")
                                 if evidence['state'] == 'satisfied':
                                     if native_state:
                                         pending_states.pop((shot.window['address'], label), None)
