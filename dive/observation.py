@@ -6,6 +6,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 import threading
 import time
+import weakref
 
 from dive import desktop
 from dive.context import DesktopContext
@@ -86,11 +87,14 @@ class ObservationManager(DesktopContext):
 
     def end(self, generation):
         with self._data_lock:
-            if generation is self._generation:
-                self._generation = None
-                self._frames.clear()
-                self._derived.clear()
-                self._epoch += 1
+            if generation is not self._generation:
+                return
+            self._generation = None
+            self._frames.clear()
+            self._derived.clear()
+            self._epoch += 1
+        with self._lock:
+            self._snapshot = None
 
     def invalidate(self):
         with self._data_lock:
@@ -113,8 +117,10 @@ class ObservationManager(DesktopContext):
             epoch = self._epoch
             if generation is self._generation and not generation.is_set():
                 for slot, (saved_key, value, when, saved_revision) in self._derived.items():
-                    matches = saved_key is key if category == "ocr" else saved_key == key
-                    if slot[0] == category and matches and saved_revision == revision and (
+                    if slot[0] != category:
+                        continue
+                    matches = saved_key() is key if category == "ocr" else saved_key == key
+                    if matches and saved_revision == revision and (
                         category == "ocr" or now - when <= self.ACCESSIBILITY_AGE
                     ):
                         self._derived.move_to_end(slot)
@@ -123,7 +129,8 @@ class ObservationManager(DesktopContext):
         with self._data_lock:
             if generation is self._generation and not generation.is_set() and epoch == self._epoch and revision == self.revision:
                 slot = category, id(key)
-                self._derived[slot] = (key, result, now, revision)
+                saved_key = weakref.ref(key) if category == "ocr" else key
+                self._derived[slot] = (saved_key, result, now, revision)
                 self._derived.move_to_end(slot)
                 while len(self._derived) > 2:
                     self._derived.popitem(last=False)

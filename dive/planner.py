@@ -446,9 +446,11 @@ def _respond(
             "guide_step",
             "Answer a user's contextual question in reply, independently of the next single instruction. Record expected observed change, completion criteria, completed progress and uncertainty. Use status waiting, completed, unchanged, or paused (clarification needed). For automatic observations with no relevant progress use unchanged.",
             {"instruction": "string", "expected": "string", "completion": "string",
-             "progress": "string", "uncertainty": "string", "status": "string", "reply": "string"},
+             "progress": "string", "uncertainty": "string", "status": "string", "reply": "string", "target": "string"},
         )
         parameters = guide_schema["function"]["parameters"]
+        parameters["required"].remove("target")
+        parameters["properties"]["target"]["description"] = "Exact next visible control to highlight with a waiting instruction; omit for keyboard steps or if uncertain."
         parameters["properties"]["reply"]["description"] = "Direct answer to the user's latest contextual question, separate from the next action. Empty for an automatic observation or a simple next step."
         if not guided_question:
             parameters["required"].remove("reply")
@@ -523,7 +525,7 @@ def _respond(
     if context.previous is None:
         context.remember()
     context_started = time.monotonic()
-    snapshot = context.snapshot(refresh=True)
+    snapshot = context.snapshot(refresh=not isinstance(context, ObservationManager))
     trace.emit("context", duration=round(time.monotonic() - context_started, 3))
     if guided or scope:
         # The expanded assistant is unmapped asynchronously on submission.
@@ -555,15 +557,10 @@ def _respond(
             return
         trace.emit("guided_observation", status="scoped")
         initial_data = {"desktop": {"active_window": active_guided}}
-        messages[0]['content'] += "\nActive continuous guidance: never execute actions. The user performs the actions; verify objective completion based on observed state even without any Dive-executed input. Observe the actual scoped application before deciding progress. Use guide_step to record the next step or verified completion. On automatic observations, if the existing step still applies, use unchanged and do not repeat it. For user follow-ups answer the question and preserve the objective unless explicitly changed. User directives in the guided session record revise earlier objectives; apply the latest desired state. Before recording a waiting step, use locate_target for the next visible clickable control when appropriate. For a keyboard shortcut or uncertain control, explain its location without a marker. Only say highlighted when locate_target actually succeeded. Give one concise next action, using observed labels. Avoid guessing shortcuts or adding unrelated instructions after verified completion. Answer contextual questions directly in the reply field and keep the next action in instruction."
+        messages[0]['content'] += "\nActive continuous guidance: never execute actions. The user performs the actions; verify objective completion based on observed state even without any Dive-executed input. Observe the actual scoped application before deciding progress. Use guide_step to record the next step or verified completion. On automatic observations, if the existing step still applies, use unchanged and do not repeat it. For user follow-ups answer the question and preserve the objective unless explicitly changed. User directives in the guided session record revise earlier objectives; apply the latest desired state. For a known visible clickable control, include its label in guide_step.target. If target identity is uncertain, use locate_target before guide_step. For a keyboard shortcut or uncertain control, explain its location without a marker. Only say highlighted when locate_target actually succeeded. Give one concise next action, using observed labels. Avoid guessing shortcuts or adding unrelated instructions after verified completion. Answer contextual questions directly in the reply field and keep the next action in instruction."
         if guided_question:
             messages[0]["content"] += "\nThe latest user message asks a question about this walkthrough. Answer the question itself in guide_step.reply in one or two conversational sentences, before giving the next instruction. A repeated instruction alone is insufficient. Dive hides its marker during screen capture. If the user refers to the highlighted control, use guided_session.last_highlighted_control or the control named in guided_session.instruction as the reference, then inspect the current interface. A colored or accented button in the screenshot is not the previous Dive marker. If uncertain, say what is uncertain."
         initial_data["guided_session"] = guided.context()
-        messages[0]["content"] += (
-            "\nWhen the next control is clear from this observation, emit locate_target and the corresponding "
-            "guide_step in that order in the same response. Dive independently checks the target before "
-            "publishing the instruction. Use separate calls when target identity or progress is uncertain."
-        )
         selected = "inspect_screen"
     if scope:
         if not scope.permits(snapshot.get("active_window")):
@@ -763,6 +760,23 @@ def _respond(
             if no_progress >= 4:
                 break
             continue
+        required_highlight = None
+        if guided and len(calls) == 1 and calls[0]["function"]["name"] == "guide_step":
+            guide_call = calls[0]
+            try:
+                step = json.loads(guide_call["function"]["arguments"])
+                validate(tools["guide_step"][1], step)
+                label = step.get("target", "").strip()
+                if step["status"] == "waiting" and label:
+                    required_highlight = guide_call["id"]
+                    pending_highlight = None
+                    locate_id = f"dive_guide_target_{iteration}"
+                    if locate_id != required_highlight and locate_id not in completed_calls:
+                        calls.insert(0, {"id": locate_id, "type": "function",
+                                         "function": {"name": "locate_target",
+                                                      "arguments": json.dumps({"target": label})}})
+            except (ValueError, KeyError, TypeError):
+                pass
         messages.append({"role": "assistant", "content": reply.content or "", "tool_calls": calls})
         observations = []
         visual_input_sent = False
@@ -775,6 +789,7 @@ def _respond(
             args = {}
             changing = False
             name = function.get("name", "unknown")
+            verified_single_state = False
             try:
                 args = json.loads(function["arguments"])
                 if not isinstance(args, dict):
@@ -881,6 +896,8 @@ def _respond(
                     reply = args.get("reply", "").strip()
                     if guided_question and not reply:
                         raise ValueError("Answer the latest user question directly in reply")
+                    if call["id"] == required_highlight and not pending_highlight:
+                        raise ValueError("The requested marker could not be located; reassess the next instruction")
                     if pending_highlight and args["status"] == "waiting":
                         if fresh_highlight():
                             highlight(*pending_highlight)
@@ -1234,6 +1251,13 @@ def _respond(
                                             if live.checked == desired:
                                                 pending_states.pop((shot.window['address'], label), None)
                                                 result["observed_label"] = label
+                                                direct = re.fullmatch(
+                                                    r"(?:please\s+)?(?:enable|disable|turn on|turn off|check|uncheck)\s+(?:the\s+)?(.+?)[.!]?",
+                                                    request.strip(), re.I)
+                                                if (direct and not scope and selected == "click_target" and not action_steps
+                                                        and point.role in {"checkbox", "switch"}
+                                                        and direct[1].casefold() == label.casefold()):
+                                                    verified_single_state = True
                                                 for message in messages:
                                                     if isinstance(message.get("content"), list):
                                                         message["content"] = "Earlier visual observation superseded by verified control state."
@@ -1409,6 +1433,14 @@ def _respond(
                         unverified.pop(name, None)
             messages.append({"role": "tool", "tool_call_id": call["id"],
                              "content": json.dumps(compact(result, 6000), ensure_ascii=False)})
+            if verified_single_state and not error and not cancelled.is_set():
+                task.status = "completed"
+                task.summary = label + (" is enabled." if desired else " is disabled.")
+                trace.emit("objective_verification", achieved=True, method="exact_control_state")
+                if on_text:
+                    on_text(task.summary)
+                yield task.summary
+                return
             if name == 'verify_outcome' and visual_goal_verified and not failures and not unverified and action_steps:
                 task.status = 'completed'
                 task.summary = (args.get('reply') or args['evidence'])[:1200]

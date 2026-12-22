@@ -843,6 +843,9 @@ class Assistant(QWidget):
             self.guide_timer.stop()
             self.pointer.clear()
             self.task.guidance.status = "Paused"
+            self.cancelled.set()
+            self.desktop_context.end(self.cancelled)
+            self.desktop_context.watch()
             self.interaction.paused = True
         if index == 0:
             self.interaction.autonomous = False
@@ -898,8 +901,14 @@ class Assistant(QWidget):
             composited = False
             try:
                 with desktop.cancellable(generation), self.desktop_context.use(generation):
+                    # Some popups are separate surfaces, outside toplevel captures.
+                    # Probe the composed window sooner when the next step opens one.
+                    popup_expected = re.search(
+                        r"\b(menu|pop[ -]?up|drop[ -]?down|dialog|popover)\b",
+                        " ".join((session.last_highlighted_control, session.instruction, session.expected)), re.I)
+                    interval = (.6 if session.idle_samples < 5 else 2) if popup_expected else 6
                     if (session.native_baseline and not wake and not session.candidate
-                            and now - session.last_composited < 6):
+                            and now - session.last_composited < interval):
                         try:
                             native = self.native_guide_sample(session, generation)
                             quiet = native is not None and not native.differs(session.native_baseline)
@@ -935,6 +944,10 @@ class Assistant(QWidget):
             if session.status != "Away":
                 self.desktop_context.invalidate()
                 self.desktop_context.watch()
+                self.guide_observation = None
+                session.baseline = None
+                session.native_baseline = None
+                session.target = None
                 self.pointer.clear()
                 session.status = "Away"
                 print("Guidance paused: outside scope", flush=True)
@@ -1050,6 +1063,9 @@ class Assistant(QWidget):
             session.target = None
             self.voice_request = True
         self.busy = True
+        self.cancelled.set()
+        if not automatic:
+            self.desktop_context.watch()
         self.cancelled = threading.Event()
         self.desktop_context.begin(self.cancelled, continuing=automatic and guided)
         self.conversation_reasoning = self.conversation
@@ -1301,6 +1317,8 @@ class Assistant(QWidget):
             if not update and session.status != "Away" and not session.instruction and self.guide_observation is None:
                 session.status = "Paused"
             session.candidate = None
+            if update and update["status"] == "waiting":
+                session.idle_samples = 0
             session.next_sample = time.monotonic() + (2 if update and update["status"] == "unchanged" else .4)
             session.revision = self.desktop_context.revision, self.desktop_context.access_revision
             if session.status == "Waiting":
@@ -1594,6 +1612,7 @@ class Assistant(QWidget):
         if self.busy:
             self.cancel(preserve_guidance=True, preserve_conversation=True)
         else:
+            self.cancelled.set()
             self.cancelled = threading.Event()
         try:
             self.conversation_utterance = False
@@ -1604,6 +1623,16 @@ class Assistant(QWidget):
             self.preview_text = ""
             self.voice.start()
             self.recording = True
+            preparation = self.cancelled
+
+            def prepare_context():
+                try:
+                    with desktop.cancellable(preparation):
+                        self.desktop_context.snapshot()
+                except RuntimeError:
+                    pass
+
+            threading.Thread(target=prepare_context, daemon=True).start()
             self.hold_marker = hold_marker
             self.record_started = time.monotonic()
             self.record_limit.start(30000)

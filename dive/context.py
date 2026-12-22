@@ -102,7 +102,7 @@ class DesktopContext:
                 'monitors': [{k: m.get(k) for k in ('id', 'name', 'x', 'y', 'width', 'height', 'scale', 'transform', 'focused', 'activeWorkspace', 'specialWorkspace')} for m in monitors],
             }
         except (OSError, RuntimeError, ValueError, desktop.subprocess.SubprocessError):
-            result = {'error': 'Desktop context unavailable'}
+            return {'error': 'Desktop context unavailable'}
         self._cached_revision = revision
         self._snapshot = result
         return result

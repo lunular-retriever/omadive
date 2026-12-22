@@ -1,13 +1,18 @@
 """Observation generations, pixel freshness and shared local derivations."""
 
+import json
 from threading import Event
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from PIL import Image
 
 from dive.desktop import Capture
-from dive.grounding import ocr_target, read_ocr
+from dive.grounding import Target, ocr_target, read_ocr
+from dive.guidance import GuidedSession
+from dive.planner import _respond
+from dive.task import TaskState
 from dive.observation import ObservationManager
 
 
@@ -57,3 +62,35 @@ class ObservationTests(unittest.TestCase):
             target = ocr_target(self.shot, "Settings")
             self.assertEqual((target.x, target.y), (10, 15))
             run.assert_called_once()
+
+
+    def test_bundled_guide_checks_target_before_publishing(self):
+        window = dict(self.window, pid=42, workspace={"id": 4}, **{"class": "fixture"})
+        shot = Capture(self.shot.image, self.shot.origin, self.shot.logical_size, window)
+        context = SimpleNamespace(previous="0x1", snapshot=lambda refresh=False: {"active_window": window})
+        target = Target(10, 10, "AT-SPI", "Settings")
+        step = dict(instruction="Click Settings.", expected="Settings opens", completion="Settings is open",
+                    progress="", uncertainty="", status="waiting", target="Settings")
+        tool_call = {"id": "guide", "type": "function",
+                     "function": {"name": "guide_step", "arguments": json.dumps(step)}}
+        for unchanged in (True, False):
+            with self.subTest(unchanged=unchanged):
+                task = TaskState(guidance=GuidedSession("Open Settings", window))
+                plans = iter([[tool_call], []])
+                brain = SimpleNamespace(stream_plan=lambda *_: SimpleNamespace(
+                    content="", tool_calls=next(plans, [])))
+                marks = []
+                messages = [{"role": "system", "content": ""}, {"role": "user", "content": "Open Settings"}]
+                with patch("dive.desktop.hypr", return_value=window), patch("dive.planner.locate", return_value=target), patch(
+                    "dive.planner.target_unchanged", return_value=unchanged
+                ):
+                    result = "".join(_respond(
+                        brain, messages, capture_screen=lambda: shot, highlight=lambda *args: marks.append(args),
+                        context=context, task=task, trace=SimpleNamespace(emit=lambda *_, **__: None, tool=lambda *_: None)))
+                if unchanged:
+                    self.assertEqual(marks, [(target, "Settings")])
+                    self.assertEqual(result, "Click Settings.")
+                    self.assertEqual(task.guidance_update["status"], "waiting")
+                else:
+                    self.assertFalse(marks)
+                    self.assertIsNone(task.guidance_update)
