@@ -163,9 +163,9 @@ The earlier M8 IDs above refer to the already delivered app-launch hotfix.
 | ID | Task | Status | Depends |
 |---|---|---|---|
 | M21.1 | Diagnose observation and visual execution bottlenecks | Retained traces and native capture probe measured | M20 |
-| M21.2 | Implement shared observation management | Implemented; generation, freshness and reuse regressions pass | M21.1 |
-| M21.3 | Implement adaptive session-scoped capture and change detection | Implemented; live validation underway | M21.2 |
-| M21.4 | Integrate proactive preparation and efficient visual verification | Implemented; live state verification pending | M21.2 |
-| M21.5 | Improve guided progression | Implemented; comparative live validation underway | M21.3–4 |
-| M21.6 | Integrate overlay exclusion and cancellation | Native pixel check passed; full lifecycle validation underway | M21.3 |
-| M21.7 | Focused before-and-after validation and deployment | In progress | M21.2–6 |
+| M21.2 | Implement shared observation management | Completed; generation, freshness, reuse and cross-stage regressions pass | M21.1 |
+| M21.3 | Implement adaptive session-scoped capture and change detection | Completed; native sampling, compositor and scoped accessibility wakeups exercised | M21.2 |
+| M21.4 | Integrate proactive preparation and efficient visual verification | Completed; PTT context prep, fresh visual verification and actual Firefox state reversal | M21.2 |
+| M21.5 | Improve guided progression | Completed; Firefox menu to verified Settings instruction in 4.195s | M21.3–4 |
+| M21.6 | Integrate overlay exclusion and cancellation | Completed; Wayland thumbnail integrity and real takeover verified | M21.3 |
+| M21.7 | Focused before-and-after validation and deployment | Completed; deployed, browser and resources measured, comparable EasyEffects run unavailable | M21.2–6 |
