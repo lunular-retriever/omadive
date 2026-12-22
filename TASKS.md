@@ -156,4 +156,4 @@ The earlier M8 IDs above refer to the already delivered app-launch hotfix.
 | M20.4 | Assistant pointer and structured annotations | Implemented; live click feedback and bounded renderer | M20.2 |
 | M20.5 | Integrate session status, steering and controls | Implemented; isolated M19 lifecycle passes | M20.3–4 |
 | M20.6 | Input transparency and observation integrity | Implemented; actual click/keyboard and clean pixel capture passed | M20.2–5 |
-| M20.7 | Visual refinement, focused acceptance and deployment | Rendered refinement, real silent Calculator guidance/delegation verified; deployment pending | M20.2–6 |
+| M20.7 | Visual refinement, focused acceptance and deployment | Completed; rendered refinement, full silent walkthrough, scoped delegation, pointer takeover and deployed steering/cancellation verified; human and physical multi-monitor acceptance pending | M20.2–6 |
