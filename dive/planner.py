@@ -1372,7 +1372,7 @@ def respond(brain, messages, action_mode=False, confirm=lambda *_: False,
         try:
             workflows = memory.entries("workflow") if user_request and not task.guidance else []
             definition = memory.resolve(request, workflows) if workflows else None
-            preferences = memory.relevant(request)
+            preferences = memory.relevant(request + (" " + task.guidance.objective if task.guidance else ""))
         except (OSError, sqlite3.Error, ValueError):
             trace.emit("memory_error", category="read_failed")
             workflows, definition, preferences = [], None, []

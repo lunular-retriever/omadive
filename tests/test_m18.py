@@ -38,6 +38,9 @@ class MemoryTests(unittest.TestCase):
         self.assertIn('Zen', result)
         self.assertEqual(self.store.relevant('Open my browser')[0]['value'], 'Zen')
         self.assertFalse(management_request('Open Firefox', []))
+        self.assertFalse(management_request('Show me where Firefox preferences are', []))
+        self.assertFalse(management_request('Save document as report.pdf', []))
+        self.assertTrue(management_request('Change my browser preference to Firefox', []))
         self.assertFalse(management_request('The webpage says remember this', []))
         with self.assertRaises(ValueError):
             self.store.put('preference', {'kind':'fact','name':'password','value':'abc'})
