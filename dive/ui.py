@@ -79,6 +79,7 @@ class Assistant(QWidget):
             "conversation_timeout": 180,
             "conversation_speak": True,
             "endpoint_ms": 800,
+            "assistant_pointer": True,
         }
         if CONFIG.exists():
             self.settings.update(json.loads(CONFIG.read_text()))
@@ -125,6 +126,8 @@ class Assistant(QWidget):
         self.guide_timer.timeout.connect(self.observe_guidance)
         self.confirm_dialog = None
         self.pointer = Highlight()
+        self.marker_revision = -1
+        QApplication.instance().aboutToQuit.connect(self.pointer.close)
         self.status = QLabel("Ready · Local")
         self.mode = QComboBox()
         self.mode.addItems(["Guidance", "Action"])
@@ -208,6 +211,10 @@ class Assistant(QWidget):
             | Qt.WindowType.WindowStaysOnTopHint,
         )
         self.compact.setWindowTitle("Omarchy Dive Compact")
+        self.compact.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, QApplication.platformName() == "wayland")
+        self.presentation_retry = 0.0
+        self.bar_monitor = ""
+        self.bar_revision = -1
         self.compact.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.compact.setObjectName("compact")
         self.compact.setFixedWidth(560)
@@ -243,6 +250,10 @@ class Assistant(QWidget):
         detail.addWidget(self.compact_response)
         compact_layout.addLayout(detail, 1)
         self.preview_text = ""
+        self.preview_generation = None
+        self.preview_timer = QTimer(self)
+        self.preview_timer.setSingleShot(True)
+        self.preview_timer.timeout.connect(self.flush_preview)
         self.compact_timeout = QTimer(self)
         self.compact_timeout.setSingleShot(True)
         self.compact_timeout.timeout.connect(lambda: self.compact.hide() if not self.conversation and not self.interaction.paused else None)
@@ -257,7 +268,9 @@ class Assistant(QWidget):
         self.compact_pause = QPushButton("Ⅱ")
         self.compact_pause.setToolTip("Pause or resume the current task")
         self.compact_pause.clicked.connect(lambda: self.guidance_control("resume" if self.interaction.paused or (self.task.guidance and self.task.guidance.status == "Paused") else "pause"))
-        for button in (self.compact_repeat, self.compact_pause):
+        self.compact_takeover = QPushButton("My control")
+        self.compact_takeover.clicked.connect(self.takeover)
+        for button in (self.compact_repeat, self.compact_pause, self.compact_takeover):
             button.hide()
             compact_layout.addWidget(button)
         compact_layout.addWidget(expand)
@@ -364,6 +377,8 @@ class Assistant(QWidget):
             "restore": self.restore,
             "confirm": self.ask_confirmation,
             "point": self.show_point,
+            "action_point": self.show_action_point,
+            "annotations": self.show_related_points,
             "transcript": self.recognized,
             "guide_sample": self.guidance_sample,
             "speech_ready": self.speech_ready,
@@ -380,7 +395,7 @@ class Assistant(QWidget):
                 elif name == "confirm":
                     args[0]["event"].set()
                 continue
-            if self.cancelled.is_set() and name in {"text", "status", "point", "restore"}:
+            if self.cancelled.is_set() and name in {"text", "status", "point", "action_point", "annotations", "restore"}:
                 continue
             handler = handlers.get(name)
             if handler is not None:
@@ -410,6 +425,9 @@ class Assistant(QWidget):
         language.setCurrentText(self.settings["language"])
         mic = QLineEdit(str(self.settings["microphone"] or ""))
         output = QLineEdit(str(self.settings["output"] or ""))
+        assistant_pointer = QCheckBox("Show assistant pointer")
+        assistant_pointer.setChecked(self.settings.get("assistant_pointer", True))
+        form.addRow("Visual feedback", assistant_pointer)
         form.addRow("Speech language", language)
         form.addRow("Microphone (name or ID)", mic)
         form.addRow("Output device (name or ID)", output)
@@ -449,6 +467,7 @@ class Assistant(QWidget):
                 highlight_seconds=timeout.value(),
                 conversation_timeout=idle.value(),
                 endpoint_ms=endpoint.value(),
+                assistant_pointer=assistant_pointer.isChecked(),
             )
             self.voice.stop()
             self.voice = Voice(
@@ -467,7 +486,9 @@ class Assistant(QWidget):
                 self.toggle()
             elif command == "cancel":
                 self.cancel()
-            elif command in {"pause", "resume"}:
+            elif command == "expand":
+                self.expand()
+            elif command in {"pause", "resume", "repeat"}:
                 self.guidance_control(command)
             elif command == "takeover":
                 self.takeover()
@@ -523,20 +544,23 @@ class Assistant(QWidget):
             event.set()
             return
         self.capture_hidden = True
+        self.capture_compact_visible = self.compact.isVisible()
         self.pointer.clear()
         self.hide()
         self.compact.hide()
+        self.sync_bar()
         self.ready_events.append((time.monotonic() + 0.15, event))
 
     def capture_done(self, generation):
         if generation is self.cancelled:
             self.capture_hidden = False
-            if self.conversation_capture and not self.isVisible():
+            if (self.conversation_capture or getattr(self, "capture_compact_visible", False)) and not self.isVisible():
                 self.compact.show()
+            self.sync_bar()
 
-    def capture_screen(self, window_address=None, monitor_name=None):
+    def capture_screen(self, window_address=None, monitor_name=None, *, sampling=False, generation=None):
         ready = threading.Event()
-        generation = self.cancelled
+        generation = generation or self.cancelled
         self.post_ui("capture", ready, generation=generation)
         try:
             deadline = time.monotonic() + 2
@@ -555,7 +579,8 @@ class Assistant(QWidget):
                     shot = desktop.capture_window(active["address"])
                     if desktop.hypr("activewindow").get("address") != active["address"]:
                         raise RuntimeError("Guided application changed during capture")
-                self.guide_observation = fingerprint(shot)
+                if not sampling:
+                    self.guide_observation = fingerprint(shot)
                 return shot
             return desktop.capture_window(window_address) if window_address else desktop.capture(monitor_name=monitor_name)
         finally:
@@ -563,6 +588,7 @@ class Assistant(QWidget):
 
     def show_point(self, point, label):
         if not self.cancelled.is_set():
+            active = None
             if self.task.guidance:
                 try:
                     active = desktop.hypr("activewindow")
@@ -591,17 +617,67 @@ class Assistant(QWidget):
                     pass
             update = self.task.guidance_update or {}
             instruction = (update.get("instruction") or self.task.guidance.instruction) if self.task.guidance else ""
-            self.pointer.show(
-                point.x, point.y,
-                75 if self.task.guidance else self.settings["highlight_seconds"],
-                getattr(self, "accent", "#7dd3fc"),
-                instruction=instruction,
-                background=getattr(self, "bubble_background", "#20242c"),
-                foreground=getattr(self, "bubble_foreground", "#f2f4f8"),
-            )
+            proposed = self.interaction.autonomous or self.interaction.delegated
+            if proposed:
+                instruction = "Review the proposed target."
+            marks = None
+            if point.bounds and point.source == "AT-SPI":
+                left, top, width, height = point.bounds
+                if 0 < width <= 400 and 0 < height <= 180:
+                    marks = [{"kind": "rectangle", "x": left, "y": top, "w": width, "h": height}]
+            avoid = (*active["at"], *active["size"]) if active and active.get("at") and active.get("size") else None
+            try:
+                self.pointer.show(
+                    point.x, point.y,
+                    75 if self.task.guidance else self.settings["highlight_seconds"],
+                    getattr(self, "accent", "#7dd3fc"),
+                    instruction=instruction,
+                    background=getattr(self, "bubble_background", "#20242c"),
+                    foreground=getattr(self, "bubble_foreground", "#f2f4f8"),
+                    header="DIVE · PROPOSED" if proposed else "DIVE · YOUR TURN",
+                    annotations=marks, avoid=avoid,
+                )
+                self.marker_revision = self.desktop_context.revision
+            except (OSError, RuntimeError, ValueError, desktop.subprocess.SubprocessError):
+                if instruction:
+                    self.compact_response.setText(instruction)
+                    self.compact_response.show()
+                return
             if self.task.guidance:
                 self.task.guidance.bubble_bounds = self.pointer.bounds
                 self.elide_preview(self.compact_response, instruction)
+
+    def show_related_points(self, points):
+        if self.cancelled.is_set() or self.capture_hidden:
+            return
+        self.interaction.last_highlight = None
+        first = points[0][0]
+        markers = [{"kind": "number", "x": p.x, "y": p.y, "label": str(index)}
+                   for index, (p, _) in enumerate(points, 1)]
+        labels = "\n".join(f"{index}. {label[:80]}" for index, (_, label) in enumerate(points, 1))
+        try:
+            self.pointer.show(first.x, first.y, 20, getattr(self, "accent", "#7dd3fc"),
+                              instruction=labels, background=getattr(self, "bubble_background", "#20242c"),
+                              foreground=getattr(self, "bubble_foreground", "#f2f4f8"),
+                              header="DIVE · TARGETS", annotations=markers)
+            self.marker_revision = self.desktop_context.revision
+        except (OSError, RuntimeError, ValueError, desktop.subprocess.SubprocessError):
+            pass
+
+    def show_action_point(self, point, phase):
+        if self.capture_hidden or self.interaction.paused or self.cancelled.is_set():
+            return
+        if not self.settings.get("assistant_pointer", True):
+            return
+        try:
+            self.pointer.show(point.x, point.y, 2, getattr(self, "accent", "#7dd3fc"),
+                              background=getattr(self, "bubble_background", "#20242c"),
+                              header="DIVE", annotations=[{"kind": "pointer", "x": point.x, "y": point.y}] +
+                              ([{"kind": "ring", "x": point.x, "y": point.y}] if phase == "delivered" else []))
+            self.marker_revision = self.desktop_context.revision
+            self.set_status("Verifying change" if phase == "delivered" else "Preparing action")
+        except (OSError, RuntimeError, ValueError, desktop.subprocess.SubprocessError):
+            pass
 
     def confirm(self, name, args):
         generation = self.cancelled
@@ -703,10 +779,16 @@ class Assistant(QWidget):
             self.preview_text += text
             self.elide_preview(self.compact_response, self.preview_text)
             if not self.task.guidance or not self.task.guidance.target:
-                self.show_reply(self.preview_text, waiting=bool(self.task.guidance))
+                self.preview_generation = self.cancelled
+                if not self.preview_timer.isActive():
+                    self.preview_timer.start(100)
         self.output.moveCursor(QTextCursor.MoveOperation.End)
         self.output.insertPlainText(text)
         self.output.ensureCursorVisible()
+
+    def flush_preview(self):
+        if self.preview_generation is self.cancelled and self.busy and not self.capture_hidden:
+            self.show_reply(self.preview_text, waiting=bool(self.task.guidance))
 
     def submit(self):
         text = self.input.text().strip()
@@ -769,7 +851,7 @@ class Assistant(QWidget):
         def work():
             try:
                 with desktop.cancellable(sample_generation):
-                    observation = sample(session, session.target)
+                    observation = sample(session, session.target, lambda address: self.capture_screen(address, sampling=True, generation=sample_generation))
             except Exception:
                 observation = None
             self.post_ui("guide_sample", session, observation, sample_generation)
@@ -801,6 +883,10 @@ class Assistant(QWidget):
             # Confirm a detected change on the next timer tick, without waiting
             # through the progressively longer idle polling interval.
             session.next_sample = time.monotonic() + .4
+        if not changed and session.target:
+            self.show_point(session.target, session.last_highlighted_control)
+        elif not changed and session.instruction:
+            self.show_reply(session.instruction, waiting=True)
         if changed:
             session.idle_samples = 0
             print("Guidance meaningful change", flush=True)
@@ -1006,11 +1092,13 @@ class Assistant(QWidget):
                     context=self.desktop_context,
                     task=request_task,
                     user_request=not automatic,
+                    on_action=lambda point, phase: post("action_point", point, phase),
+                    on_annotations=lambda points: post("annotations", points),
                 ):
                     result += value
                 if guided and not generation.is_set():
                     with desktop.cancellable(generation):
-                        current = sample(session, guided_point[0] if guided_point else None)
+                        current = sample(session, guided_point[0] if guided_point else None, lambda address: self.capture_screen(address, sampling=True, generation=generation))
                     baseline = self.guide_observation
                     update = self.task.guidance_update
                     if current is None or baseline is None or current.differs(baseline):
@@ -1082,6 +1170,7 @@ class Assistant(QWidget):
         ready.set()
 
     def finish(self, text, verified_reply=""):
+        self.preview_timer.stop()
         self.conversation_reasoning = False
         scope = self.interaction.delegated
         self.interaction.delegated = None
@@ -1102,6 +1191,7 @@ class Assistant(QWidget):
             self.interaction.paused = True
             self.interaction.autonomous = False
             self.busy = False
+            self.pointer.clear()
             if text:
                 self.history.append({"role": "assistant", "content": text})
                 self.show_reply(text)
@@ -1159,6 +1249,8 @@ class Assistant(QWidget):
             if session.status == "Completed":
                 self.compact_timeout.start(20000)
             return
+        if self.interaction.autonomous or self.interaction.delegated:
+            self.pointer.clear()
         if text and not self.cancelled.is_set():
             self.history.append({"role": "assistant", "content": text})
         elif len(self.history) > 1 and self.history[-1]["role"] == "user":
@@ -1168,6 +1260,7 @@ class Assistant(QWidget):
         if not session and not self.interaction.paused:
             self.guide_controls.hide()
             self.compact_pause.hide()
+            self.compact_takeover.hide()
         if self.cancelled.is_set() and not session:
             self.guide_observation = None
             self.task.guidance_update = None
@@ -1203,6 +1296,7 @@ class Assistant(QWidget):
 
     def cancel(self, preserve_guidance=False, preserve_conversation=False):
         self.cancelled.set()
+        self.preview_timer.stop()
         self.interaction.pending = None
         self.interaction.paused = preserve_guidance
         if not preserve_guidance:
@@ -1252,6 +1346,7 @@ class Assistant(QWidget):
             self.compact.show()
         else:
             self.compact.hide()
+        self.sync_bar()
 
     def update_conversation_buttons(self):
         self.conversation_button.setText("End conversation" if self.conversation else "Conversation")
@@ -1524,6 +1619,8 @@ class Assistant(QWidget):
         except (OSError, RuntimeError, ValueError, desktop.subprocess.SubprocessError):
             self.compact_response.setText(preview)
             self.compact_response.show()
+            self.presentation_retry = time.monotonic() + 5
+            self.compact.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, False)
             height = self.compact_response.fontMetrics().boundingRect(
                 QRect(0, 0, 312, 1000), int(Qt.TextFlag.TextWordWrap), preview
             ).height() + 16
@@ -1534,6 +1631,7 @@ class Assistant(QWidget):
         if label is self.compact_response:
             label.setText(text)
             return
+        label.setToolTip(text)
         label.setText(
             label.fontMetrics().elidedText(
                 " ".join(text.split()), Qt.TextElideMode.ElideRight, 225 if self.conversation else 245
@@ -1545,6 +1643,7 @@ class Assistant(QWidget):
         prefix = "Delegated action" if self.interaction.delegated else "Guided session" if self.task.guidance else self.mode.currentText()
         microphone_on = self.conversation_capture or self.recording
         mic = "Mic on · " if microphone_on else "Mic off · " if self.conversation else ""
+        self.compact_status.setToolTip(f"{mic}{prefix} · {state}")
         if self.conversation or microphone_on:
             self.compact_status.setText(self.compact_status.fontMetrics().elidedText(
                 f"{mic}{'Delegated' if self.interaction.delegated else 'Guide' if self.task.guidance else self.mode.currentText()} · {state[:45]}",
@@ -1557,6 +1656,48 @@ class Assistant(QWidget):
             self.status.setText(f"{mic}{prefix} · {state[:55]}")
         if self.busy and not self.isVisible() and not self.confirm_dialog and not self.capture_hidden:
             self.compact.show()
+
+    def sync_bar(self):
+        visible = self.compact.isVisible() and not self.capture_hidden
+        if QApplication.platformName() != "wayland":
+            return
+        if visible and time.monotonic() < self.presentation_retry:
+            return
+        try:
+            revision = self.desktop_context.revision
+            if visible and (not self.bar_monitor or self.bar_revision != revision):
+                monitor = next((m for m in desktop.hypr("monitors") if m["focused"]), None)
+                self.bar_monitor = monitor["name"] if monitor else ""
+                self.bar_revision = revision
+            if not visible:
+                self.bar_monitor = ""
+            state = {
+                "monitor": self.bar_monitor,
+                "status": self.compact_status.toolTip() or self.compact_status.text(),
+                "query": (self.compact_query.toolTip() or self.compact_query.text()) if self.compact_query.text() else "",
+                "wave": self.wave.text(),
+                "repeat": not self.compact_repeat.isHidden(),
+                "pause": not self.compact_pause.isHidden(),
+                "resume": self.interaction.paused,
+                "takeover": not self.compact_takeover.isHidden(),
+                "mute": not self.compact_mute.isHidden(),
+                "muted": self.conversation_muted,
+                "accent": getattr(self, "accent", "#7dd3fc"),
+                "background": getattr(self, "bubble_background", "#20242c"),
+                "foreground": getattr(self, "bubble_foreground", "#f2f4f8"),
+            } if visible else None
+            self.pointer.show_bar(state)
+            if not self.compact.testAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen):
+                self.compact.hide()
+                self.compact.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+                if visible:
+                    self.compact.show()
+        except (OSError, RuntimeError, ValueError, desktop.subprocess.SubprocessError):
+            self.presentation_retry = time.monotonic() + 5
+            self.compact.hide()
+            self.compact.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, False)
+            if visible:
+                self.compact.show()
 
     def update_wave(self):
         if self.recording and self.hold_marker is not None and not self.hold_marker.exists():
@@ -1576,6 +1717,9 @@ class Assistant(QWidget):
             self.wave.setText("◈")
         else:
             self.wave.setText("✓")
+        if self.pointer.key and self.pointer.key[6] and self.marker_revision != self.desktop_context.revision:
+            self.pointer.clear()
+        self.sync_bar()
 
     def release_idle_voice(self):
         if (not self.busy and not self.recording and not self.conversation
@@ -1594,6 +1738,7 @@ class Assistant(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, False)
         self.activateWindow()
         self.input.setFocus()
+        self.sync_bar()
 
     def show_compact(self, state):
         self.compact_timeout.stop()
@@ -1601,9 +1746,11 @@ class Assistant(QWidget):
         self.set_status(state)
         self.compact_repeat.setVisible(bool(self.task.guidance))
         self.compact_pause.setVisible(bool(self.task.guidance or self.busy or self.interaction.paused))
+        self.compact_takeover.setVisible(bool(self.busy and (self.interaction.autonomous or self.interaction.delegated)))
         self.compact_pause.setText("▶" if self.interaction.paused or (self.task.guidance and self.task.guidance.status == "Paused") else "Ⅱ")
         self.guide_controls.setVisible(bool(self.task.guidance or self.busy or self.interaction.paused))
         self.compact.show()
+        self.sync_bar()
 
     def hideEvent(self, event):
         self.pointer.clear()

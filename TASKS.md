@@ -145,3 +145,15 @@ The earlier M8 IDs above refer to the already delivered app-launch hotfix.
 | M19.5 | Workflow adaptation and shared task continuity | Completed; live one-time workspace substitution and reassessment | M19.2–4 |
 | M19.6 | UI controls and interaction feedback | Completed; Qt lifecycle tests | M19.2–4 |
 | M19.7 | Focused acceptance validation and deployment | Completed; deployed, actual installed-app and synthetic voice/Qt acceptance passed; physical human testing pending | M19.2–6 |
+
+## M20 — Persistent graphical overlay and interactive visual assistance
+
+| ID | Task | Status | Depends |
+|---|---|---|---|
+| M20.1 | Assess presentation and design | Completed; short-lived process churn, fixed placement and scattered compact state identified | M19 |
+| M20.2 | Persistent presentation and communication | Implemented; persistent private socket and sequence snapshots | M20.1 |
+| M20.3 | Assistant bar and readable response presentation | Implemented; actual rendered states inspected | M20.2 |
+| M20.4 | Assistant pointer and structured annotations | Implemented; live click feedback and bounded renderer | M20.2 |
+| M20.5 | Integrate session status, steering and controls | Implemented; isolated M19 lifecycle passes | M20.3–4 |
+| M20.6 | Input transparency and observation integrity | Implemented; actual click/keyboard and clean pixel capture passed | M20.2–5 |
+| M20.7 | Visual refinement, focused acceptance and deployment | Rendered refinement, real silent Calculator guidance/delegation verified; deployment pending | M20.2–6 |

@@ -261,7 +261,7 @@ def error_of(result):
     return None
 
 
-def execute(name, arguments, action_mode, confirm, cancelled, request=""):
+def execute(name, arguments, action_mode, confirm, cancelled, request="", capture_screen=None):
 
     if cancelled.is_set():
         return {"error": "Cancelled"}
@@ -284,7 +284,7 @@ def execute(name, arguments, action_mode, confirm, cancelled, request=""):
         # Enter can activate a consequential dialog. Inspect current visible
         # context before allowing ordinary navigation or settings submission.
         try:
-            shot = desktop.capture()
+            shot = (capture_screen or desktop.capture)()
             if (shot.window or {}).get("address") == window.get("address"):
                 text = read_ocr(shot, cancelled)
                 focus = inspect_accessibility(window).get("elements", [])
@@ -360,6 +360,8 @@ def _respond(
     task=None,
     trace=None,
     personalization=(),
+    on_action=lambda *_: None,
+    on_annotations=None,
 ):
     if capture_screen is desktop.capture:
         def capture_screen(window_address=None, monitor_name=None):
@@ -618,8 +620,11 @@ def _respond(
     pending_window = None
     pending_shot = None
     pending_targeted = False
+    related_targets = []
+    refreshed_highlight = None
 
     def fresh_highlight():
+        nonlocal refreshed_highlight
         if cancelled.is_set() or pending_shot is None or pending_window is None:
             return False
         try:
@@ -630,6 +635,7 @@ def _respond(
                 refreshed = capture_screen()
             else:
                 refreshed = capture_screen(window_address=pending_window["address"])
+            refreshed_highlight = refreshed
             # Compare the same observation scope, regardless of which capture
             # function supplied the original screenshot.
             return (not cancelled.is_set() and same_window(pending_shot, refreshed)
@@ -706,7 +712,12 @@ def _respond(
             task.summary = answer
             if pending_highlight and not cancelled.is_set():
                 if fresh_highlight():
-                    highlight(*pending_highlight)
+                    related = [(point, label) for point, label, shot in related_targets
+                               if same_window(shot, refreshed_highlight) and target_unchanged(desktop.active_capture(shot), desktop.active_capture(refreshed_highlight), point)]
+                    if on_annotations and len(related) > 1:
+                        on_annotations(related)
+                    else:
+                        highlight(*pending_highlight)
                 else:
                     answer += "\nThe observed target or window changed, so the marker was cleared."
                     task.summary = answer
@@ -1023,6 +1034,10 @@ def _respond(
                             pending_window = shot.window
                             pending_shot = shot
                             pending_targeted = targeted
+                            if on_annotations and not action_mode and not guided:
+                                related_targets = [(p, label, previous) for p, label, previous in related_targets
+                                                   if same_window(previous, shot) and (p.x, p.y) != (point.x, point.y)]
+                                related_targets = (related_targets + [(point, args["target"], shot)])[-4:]
                         result = {
                             "source": point.source,
                             "x": point.x,
@@ -1136,8 +1151,10 @@ def _respond(
                                 active = desktop.hypr("activewindow")
                                 if any(active.get(k) != refreshed.window.get(k) for k in ("address", "at", "size", "workspace", "title")):
                                     raise ValueError("Active window changed before click; observe again")
+                                on_action(point, "prepared")
                                 with desktop.cancellable(cancelled):
                                     desktop.click(point.x, point.y)
+                                on_action(point, "delivered")
                                 # Record dispatch before observation, including when
                                 # a later capture fails or the user cancels.
                                 last_visual = (refreshed, point, evidence['effect'] if evidence else 'ordinary_control')
@@ -1158,7 +1175,7 @@ def _respond(
                                     while time.monotonic() < deadline:
                                         if cancelled.wait(.15):
                                             break
-                                        observed = desktop.capture()
+                                        observed = capture_screen()
                                         changed = visual_change(refreshed, observed)
                                         if native_state and same_window(shot, observed):
                                             live = accessibility_target(desktop.active_capture(observed), label)
@@ -1167,7 +1184,7 @@ def _respond(
                                         if changed:
                                             # Allow the app to settle after its first repaint.
                                             if not cancelled.wait(.15):
-                                                observed = desktop.capture()
+                                                observed = capture_screen()
                                                 live = None
                                             break
                                     visual_observed = not cancelled.is_set()
@@ -1213,15 +1230,17 @@ def _respond(
                         }
                         reason = confirmation_reason(name, details, shot.window, request=request)
                         if (not reason or confirm(name, dict(details, approval_reason=reason))) and not cancelled.is_set():
-                            refreshed = desktop.capture(max_side=max(shot.image.size))
+                            refreshed = capture_screen()
                             if (
                                 not cancelled.is_set()
                                 and same_window(shot, refreshed)
                                 and target_unchanged(shot, refreshed, start)
                                 and target_unchanged(shot, refreshed, end)
                             ):
+                                on_action(start, "prepared")
                                 with desktop.cancellable(cancelled):
                                     result = {"action": desktop.drag(start.x, start.y, end.x, end.y)}
+                                on_action(end, "delivered")
                                 result["verified"] = False
                                 result["input_delivered"] = True
                                 visual_observed = False
@@ -1253,7 +1272,7 @@ def _respond(
                                 raise ValueError("Media input already delivered; observe the player or use a different supported operation")
                             if attempted_states and not already_satisfied:
                                 trace.emit("retry", reason="media_state_changed", call=tool_count, status=status)
-                        result = execute(name, args, action_mode, confirm, cancelled, request)
+                        result = execute(name, args, action_mode, confirm, cancelled, request, capture_screen)
                         if name == 'media' and isinstance(result, dict) and result.get('input_delivered') and not result.get('verified'):
                             # A startup transition (Stopped → Paused) is meaningful
                             # progress and permits one explicit Play at the new state.
@@ -1408,7 +1427,7 @@ def _respond(
 
 def respond(brain, messages, action_mode=False, confirm=lambda *_: False,
             cancelled=None, capture_screen=desktop.capture, highlight=lambda *_: None,
-            on_text=None, on_status=lambda *_: None, context=None, task=None, memory=None, user_request=True):
+            on_text=None, on_status=lambda *_: None, context=None, task=None, memory=None, user_request=True, on_action=lambda *_: None, on_annotations=None):
     task = task or TaskState()
     cancelled = cancelled or Event()
     trace = ExecutionTrace()
@@ -1467,7 +1486,7 @@ def respond(brain, messages, action_mode=False, confirm=lambda *_: False,
                 yield answer
             return
         yield from _respond(brain, messages, action_mode, confirm, cancelled,
-                            capture_screen, highlight, on_text, on_status, context, task, trace, preferences)
+                            capture_screen, highlight, on_text, on_status, context, task, trace, preferences, on_action, on_annotations)
     except GeneratorExit:
         task.status = "cancelled"
         raise

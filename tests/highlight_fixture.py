@@ -58,16 +58,17 @@ def verify():
 
 
 def expire():
-    assert marker.process.poll() is not None, "Marker did not expire"
+    assert marker.process.poll() is None, "Persistent overlay exited"
+    pid = marker.process.pid
     print("Marker expired automatically", flush=True)
     marker.show(100, 100, 6)
     marker.clear()
-    assert marker.process is None
+    assert marker.process.pid == pid and marker.key is None
     print("Cancellation clears marker", flush=True)
     app.quit()
 
 
 QTimer.singleShot(700, test)
 QTimer.singleShot(12000, lambda: app.exit(1))
-app.aboutToQuit.connect(marker.clear)
-app.exec()
+app.aboutToQuit.connect(marker.close)
+raise SystemExit(app.exec())

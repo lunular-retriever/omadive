@@ -101,15 +101,15 @@ class GuidedSession:
                     last_highlighted_control=self.last_highlighted_control)
 
 
-def sample(session, target=None):
+def sample(session, target=None, capture=None):
     """Only capture the currently focused, explicitly scoped window."""
     active = desktop.hypr('activewindow')
     if not session.relevant(active):
         return None
-    shot = desktop.capture_window(active['address'])
+    shot = capture(active['address']) if capture else desktop.capture_window(active['address'])
     if desktop.hypr('activewindow').get('address') != active['address']:
         return None
-    observation = fingerprint(shot, target, session.bubble_bounds)
+    observation = fingerprint(shot) if capture else fingerprint(shot, target, session.bubble_bounds)
     if target and target.source == "AT-SPI":
         from dive.grounding import inspect_accessibility
         try:

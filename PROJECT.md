@@ -54,3 +54,7 @@ Store explicit preferences and named, structured native desired states in a smal
 ## M19 interactive sessions
 
 One Qt interaction coordinator owns pending input, temporary authorization, pause/takeover and asynchronous handoff. The single serial reasoning loop continues to use TaskState and GuidedSession, including bounded prior results, revised directives, fresh desktop observations and effective workflow steps. Text, PTT and half-duplex conversation can redirect a live turn; cancellation invalidates old reasoning, approvals, grounding, actions and speech before a new worker starts. Guidance can temporarily delegate one previously highlighted control in its observed window or the remaining scoped walkthrough, preserving independent consequential checks and verified outcomes. Explicit takeover switches to user-controlled guidance; pause/resume use fresh desktop state. Workflow overrides are validated ephemeral copies. No second runtime, privileged input monitor or continuous visual inference.
+
+## M20 persistent graphical presentation
+
+A single managed Quickshell child renders the interactive compact assistant bar and click-through annotation/response layer. The Python Qt controller owns session state and forwards sequence-numbered bounded snapshots over an ephemeral private local socket. Native click delivery and verification remain in the existing planner and desktop backend. Visual capture temporarily clears both surfaces, including during scoped guidance observations; the Qt conversation, settings and shortcut handling remain available.
