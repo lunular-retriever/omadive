@@ -870,6 +870,7 @@ class Assistant(QWidget):
                     lambda state: self.post_ui("status", state),
                     context=self.desktop_context,
                     task=self.task,
+                    user_request=not automatic,
                 ):
                     result += value
                 if guided and not self.cancelled.is_set():

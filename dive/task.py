@@ -31,6 +31,9 @@ class TaskState:
     pending: str = ''
     summary: str = ''
     started: float = 0
+    last_managed: dict | None = None
+    durable_steps: list = field(default_factory=list)
+    unsupported_steps: bool = False
     guidance: object = None
     guidance_update: dict | None = None
 
@@ -50,6 +53,8 @@ class TaskState:
         if not continuation:
             self.plan = []
             self.results = []
+            self.durable_steps = []
+            self.unsupported_steps = False
         self.pending = ''
         self.summary = ''
         self.started = time.monotonic()

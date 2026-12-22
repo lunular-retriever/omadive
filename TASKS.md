@@ -121,3 +121,15 @@ The earlier M8 IDs above refer to the already delivered app-launch hotfix.
 | M17.4 | Improve multi-step execution and guided progression latency | Completed functional acceptance; Firefox graphical and visual-only success, correct guided progression measured 13.549s (latency limitation) | M17.3 |
 | M17.5 | Improve voice and perceived responsiveness | Measured digital voice; synthesis cancellation fixed, human voice pending | M17.1 |
 | M17.6 | Focused before-and-after validation and deployment | Completed, deployed and service/cancellation smoke verified; human voice deferred | M17.2–5 |
+
+## M18 — Personalization, persistent memory and reusable workflows
+
+| ID | Task | Status | Depends |
+|---|---|---|---|
+| M18.1 | Assess storage and integration requirements | Completed | M17 |
+| M18.2 | Implement structured persistent memory | Completed | M18.1 |
+| M18.3 | Integrate relevant retrieval and preference management | Completed, focused tests and live preference update | M18.2 |
+| M18.4 | Implement named workflow creation and execution | Completed, real two-app placement and repeat verified | M18.2 |
+| M18.5 | Implement workflow editing and user-facing management | Completed, natural language and local CLI | M18.4 |
+| M18.6 | Integrate personalization, privacy and authorization | Completed, focused simulation; no automatic suggestions | M18.3–5 |
+| M18.7 | Focused acceptance validation and deployment | Completed, native acceptance and deployment verified | M18.3–6 |

@@ -28,8 +28,9 @@ else:raise SystemExit('Assistant control socket unavailable')
 PY
     ;;
   status) systemctl --user status omarchy-dive.service omarchy-dive-grounding.service --no-pager ;;
+  memory) shift; PYTHONPATH="$root" exec "$root/.venv/bin/python" -m dive.memory "$@" ;;
   trace) PYTHONPATH="$root" exec "$root/.venv/bin/python" -m dive.trace ;;
   doctor) shift; PYTHONPATH="$root/upstream/src:$root" "$root/.venv/bin/python" -m dive.doctor "$@" ;;
   text) shift; cd "$root"; PYTHONPATH="$root/upstream/src" exec .venv/bin/python -m dive "$@" ;;
-  *) echo 'Usage: omarchy-dive {setup|start|stop|toggle|show|cancel|conversation-toggle|conversation-mute|status|doctor|trace|text|uninstall}'; exit 2 ;;
+  *) echo 'Usage: omarchy-dive {setup|start|stop|toggle|show|cancel|conversation-toggle|conversation-mute|status|doctor|trace|memory|text|uninstall}'; exit 2 ;;
 esac

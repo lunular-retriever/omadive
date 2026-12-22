@@ -46,3 +46,7 @@ The CPU grounder is Deixis 0.8B Q6_K with its pinned F16 projector. Exact struct
 ## M17 responsiveness
 
 Existing native routing uses compact first-call inference for explicit workspace, application, audio and media operations. Full contextual recovery and adaptive budgets remain available. Grounding reuses observations within a single localization and uses checked-state evidence for reliable native controls. Redacted execution traces include inference input size, token/cache counts, first-delta latency, capture, localization and verification times. Guidance confirms meaningful changes on the next observation tick while retaining scope and stability checks.
+
+## M18 personalization
+
+Store explicit preferences and named, structured native desired states in a small user-only SQLite database outside the repository. The active task retains verified reusable intentions in RAM independently of conversation and redacted diagnostics. Explicit management uses an isolated local interpretation request without desktop observations; execution resolves saved targets against current desktop state and uses the existing authorization-aware native dispatcher. Relevant preferences are deterministically filtered into ordinary and guided requests, including the compact native route. No background memory extraction, suggestion service, scheduled workflow or additional model.
