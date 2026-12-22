@@ -1,4 +1,5 @@
 """Regressions for actual M15 failures."""
+import io
 import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
@@ -10,12 +11,15 @@ from dive.grounding import parse_point, accessibility_target, inspect_accessibil
 
 class M15Tests(unittest.TestCase):
     def test_native_window_crop_transforms(self):
-        monitor = {"id": 0, "name": "DP-1", "activeWorkspace": {"id": 4}, "specialWorkspace": {"id": 0}}
+        monitor = {"id": 0, "name": "DP-1", "activeWorkspace": {"id": 4}, "specialWorkspace": {"id": 0},
+                   "x": 0, "y": 0, "width": 4000, "height": 1600, "transform": 0, "scale": 2}
         left = {"address": "0x1", "class": "calc", "workspace": {"id": 4}, "monitor": 0, "at": [0, 0], "size": [1000, 800]}
         right = {"address": "0x2", "class": "folio", "workspace": {"id": 4}, "monitor": 0, "at": [1000, 0], "size": [1000, 800]}
-        full = desktop.Capture(Image.new("RGB", (4000, 1600)), (0, 0), (2000, 800))
-        with patch("dive.desktop.resolve_window", return_value="0x2"), patch("dive.desktop.windows", return_value=[left, right]), patch("dive.desktop.hypr", side_effect=lambda q: [monitor] if q == "monitors" else left), patch("dive.desktop.capture", return_value=full):
+        ppm = io.BytesIO()
+        Image.new("RGB", (2000, 1600)).save(ppm, format="PPM")
+        with patch("dive.desktop.resolve_window", return_value="0x2"), patch("dive.desktop.windows", return_value=[left, right]), patch("dive.desktop.hypr", side_effect=lambda q: [monitor] if q == "monitors" else left), patch("dive.desktop.run", return_value=ppm.getvalue()) as run:
             shot = desktop.capture_window("0x2")
+            run.assert_called_once_with("grim", "-t", "ppm", "-s", "2", "-g", "1000,0 1000x800", "-")
             self.assertEqual(shot.image.size, (2000, 1600))
             crop = desktop.region_capture(shot, 200, 200, 600, 600)
             self.assertEqual((parse_point(crop, {"x": 500, "y": 500}).x, parse_point(crop, {"x": 500, "y": 500}).y), (1400, 320))

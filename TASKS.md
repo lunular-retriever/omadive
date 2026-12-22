@@ -157,3 +157,15 @@ The earlier M8 IDs above refer to the already delivered app-launch hotfix.
 | M20.5 | Integrate session status, steering and controls | Implemented; isolated M19 lifecycle passes | M20.3–4 |
 | M20.6 | Input transparency and observation integrity | Implemented; actual click/keyboard and clean pixel capture passed | M20.2–5 |
 | M20.7 | Visual refinement, focused acceptance and deployment | Completed; rendered refinement, full silent walkthrough, scoped delegation, pointer takeover and deployed steering/cancellation verified; human and physical multi-monitor acceptance pending | M20.2–6 |
+
+## M21 — Continuous desktop awareness and efficient visual execution
+
+| ID | Task | Status | Depends |
+|---|---|---|---|
+| M21.1 | Diagnose observation and visual execution bottlenecks | Retained traces and native capture probe measured | M20 |
+| M21.2 | Implement shared observation management | Implemented; generation, freshness and reuse regressions pass | M21.1 |
+| M21.3 | Implement adaptive session-scoped capture and change detection | Implemented; live validation underway | M21.2 |
+| M21.4 | Integrate proactive preparation and efficient visual verification | Implemented; live state verification pending | M21.2 |
+| M21.5 | Improve guided progression | Implemented; comparative live validation underway | M21.3–4 |
+| M21.6 | Integrate overlay exclusion and cancellation | Native pixel check passed; full lifecycle validation underway | M21.3 |
+| M21.7 | Focused before-and-after validation and deployment | In progress | M21.2–6 |

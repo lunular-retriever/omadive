@@ -53,7 +53,9 @@ class GuidedSession:
     baseline: Observation | None = None
     candidate: Observation | None = None
     next_sample: float = 0
-    revision: int = -1
+    revision: tuple = (-1, -1)
+    native_baseline: Observation | None = None
+    last_composited: float = 0
     idle_samples: int = 0
 
     @classmethod
@@ -109,7 +111,7 @@ def sample(session, target=None, capture=None):
     shot = capture(active['address']) if capture else desktop.capture_window(active['address'])
     if desktop.hypr('activewindow').get('address') != active['address']:
         return None
-    observation = fingerprint(shot) if capture else fingerprint(shot, target, session.bubble_bounds)
+    observation = fingerprint(shot, clean=True) if capture else fingerprint(shot, target, session.bubble_bounds)
     if target and target.source == "AT-SPI":
         from dive.grounding import inspect_accessibility
         try:
@@ -123,7 +125,7 @@ def sample(session, target=None, capture=None):
     return observation
 
 
-def fingerprint(shot, target=None, bubble_bounds=None):
+def fingerprint(shot, target=None, bubble_bounds=None, *, clean=False):
     image = shot.image.convert('L').resize((256, 192))
     mask = Image.new('L', image.size, 255)
     draw = ImageDraw.Draw(mask)
@@ -135,7 +137,7 @@ def fingerprint(shot, target=None, bubble_bounds=None):
                         (left+width-x)*256/w, (top+height-y)*192/h), fill=0)
 
     # Ignore our own surface and marker, including their disappearance.
-    for window in desktop.hypr('clients'):
+    for window in desktop.hypr('clients') if not clean else ():
         if (window.get('class') == 'omarchy-dive' or window.get('pid') == os.getpid()) and window.get('mapped'):
             left, top = window['at']
             width, height = window['size']

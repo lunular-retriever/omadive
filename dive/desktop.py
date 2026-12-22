@@ -117,7 +117,7 @@ def capture(max_side=None, monitor_name=None):
         raise ValueError("Monitor unavailable")
     x, y, width, height = monitor_geometry(monitor)
     active = hypr("activewindow") if monitor_name is None else None
-    image = Image.open(io.BytesIO(run("grim", "-o", monitor["name"], "-"))).convert("RGB")
+    image = Image.open(io.BytesIO(run("grim", "-t", "ppm", "-o", monitor["name"], "-"))).convert("RGB")
     if max_side:
         image.thumbnail((max_side, max_side))
     current_monitor = next((m for m in hypr("monitors") if m["name"] == monitor["name"]), None)
@@ -146,6 +146,8 @@ def active_capture(shot):
     bottom = min(ih, round((y + h - shot.origin[1]) * ih / lh))
     if right <= left or bottom <= top:
         raise ValueError("Window is outside the captured monitor")
+    if (left, top, right, bottom) == (0, 0, iw, ih):
+        return shot
     return pixel_crop(shot, (left, top, right, bottom))
 
 
@@ -306,7 +308,17 @@ def capture_window(address, max_side=None):
         raise ValueError("Window is on an invisible workspace or minimized")
     active = hypr("activewindow")
     monitor = next(m for m in monitors if m["id"] == window["monitor"])
-    shot = capture(monitor_name=monitor["name"])
+    mx, my, mw, mh = monitor_geometry(monitor)
+    x, y = window["at"]
+    w, h = window["size"]
+    left, top = max(x, mx), max(y, my)
+    right, bottom = min(x + w, mx + mw), min(y + h, my + mh)
+    if left >= right or top >= bottom:
+        raise ValueError("Window is outside the captured monitor")
+    width, height = right - left, bottom - top
+    geometry = f"{left},{top} {width}x{height}"
+    data = run("grim", "-t", "ppm", "-s", str(monitor["scale"]), "-g", geometry, "-")
+    shot = Capture(Image.open(io.BytesIO(data)).convert("RGB"), (left, top), (width, height), window)
     current_items = windows()
     current = next((w for w in current_items if w["address"] == address), None)
     current_monitors = hypr("monitors")
@@ -314,7 +326,6 @@ def capture_window(address, max_side=None):
     if (current != window or not observed_monitor or not visible_window(current, current_monitors)
             or monitor_geometry_fields(monitor) != monitor_geometry_fields(observed_monitor)):
         raise RuntimeError("Window or monitor changed during capture; observe again")
-    shot = active_capture(Capture(shot.image, shot.origin, shot.logical_size, window))
     # Hyprland clients does not report a guaranteed stacking order. For an
     # unfocused target, mask intersections with other visible windows rather
     # than misattribute their pixels. Retain the unambiguous visible regions.

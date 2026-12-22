@@ -68,7 +68,9 @@ class DesktopContext:
         try:
             active = desktop.hypr('activewindow')
             if external(active):
-                self.previous = active['address']
+                if self.previous != active['address']:
+                    self.previous = active['address']
+                    self._cached_revision = -1
             elif self.previous is None:
                 with self._lock:
                     address = self._active_address

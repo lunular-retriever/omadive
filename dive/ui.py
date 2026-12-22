@@ -36,7 +36,7 @@ from dive.highlight import Highlight
 from dive import desktop
 from dive.planner import respond, SYSTEM
 from dive.memory import management_request
-from dive.context import DesktopContext
+from dive.observation import ObservationManager, capture_toplevel, window_key
 from dive.task import TaskState, history_window
 from dive.guidance import GuidedSession, requested, sample, fingerprint
 from dive.reasoning import StrataBrain, ensure_strata
@@ -118,7 +118,7 @@ class Assistant(QWidget):
         self.record_limit.timeout.connect(lambda: self.end_ptt("watchdog"))
         self.brain = None
         self.history = [{"role": "system", "content": SYSTEM}]
-        self.desktop_context = DesktopContext(monitor_events=True)
+        self.desktop_context = ObservationManager()
         self.task = TaskState()
         self.interaction = Interaction()
         self.guide_sampling = False
@@ -543,6 +543,9 @@ class Assistant(QWidget):
         if self.cancelled.is_set():
             event.set()
             return
+        if not (self.isVisible() or self.compact.isVisible() or self.pointer.key or self.pointer.bar):
+            event.set()
+            return
         self.capture_hidden = True
         self.capture_compact_visible = self.compact.isVisible()
         self.pointer.clear()
@@ -552,39 +555,74 @@ class Assistant(QWidget):
         self.ready_events.append((time.monotonic() + 0.15, event))
 
     def capture_done(self, generation):
-        if generation is self.cancelled:
+        if generation is self.cancelled and self.capture_hidden:
             self.capture_hidden = False
             if (self.conversation_capture or getattr(self, "capture_compact_visible", False)) and not self.isVisible():
                 self.compact.show()
             self.sync_bar()
 
-    def capture_screen(self, window_address=None, monitor_name=None, *, sampling=False, generation=None):
-        ready = threading.Event()
+    def capture_screen(self, window_address=None, monitor_name=None, *, sampling=False,
+                       generation=None, force=False, report=None):
         generation = generation or self.cancelled
-        self.post_ui("capture", ready, generation=generation)
-        try:
-            deadline = time.monotonic() + 2
-            while not ready.wait(0.05):
-                if generation.is_set() or time.monotonic() >= deadline:
-                    raise RuntimeError("Capture cancelled")
-            if generation.is_set():
-                raise RuntimeError("Capture cancelled")
+        with desktop.cancellable(generation):
             session = self.task.guidance
+            scope = self.interaction.delegated
+            snapshot = self.desktop_context.snapshot()
+            active = snapshot.get("active_window")
             if session:
-                active = desktop.hypr("activewindow")
-                scope = self.interaction.delegated
                 if not session.relevant(active) or (scope and not scope.permits(active)):
                     raise RuntimeError("Guided application is not focused")
-                with desktop.cancellable(generation):
-                    shot = desktop.capture_window(active["address"])
-                    if desktop.hypr("activewindow").get("address") != active["address"]:
-                        raise RuntimeError("Guided application changed during capture")
-                if not sampling:
-                    self.guide_observation = fingerprint(shot)
-                return shot
-            return desktop.capture_window(window_address) if window_address else desktop.capture(monitor_name=monitor_name)
-        finally:
-            self.post_ui("capture_done", generation)
+                window_address, monitor_name = active["address"], None
+            window = next((w for w in snapshot.get("windows", []) if w["address"] == window_address), None) if window_address else active
+            if window_address and window is None:
+                raise RuntimeError("Observed window disappeared")
+            focused = window is not None and (session or not window_address)
+            if monitor_name is not None:
+                window = None
+                focused = False
+            if window and window.get("address") == (active or {}).get("address"):
+                if window_key(desktop.hypr("activewindow")) != window_key(active):
+                    self.desktop_context.invalidate()
+                    raise RuntimeError("Active window changed before capture")
+            key = ("monitor", monitor_name) if not window else ("window", window["address"])
+
+            def read():
+                ready = threading.Event()
+                self.post_ui("capture", ready, generation=generation)
+                try:
+                    deadline = time.monotonic() + 2
+                    while not ready.wait(.025):
+                        if generation.is_set() or time.monotonic() >= deadline:
+                            raise RuntimeError("Capture cancelled")
+                    desktop.check_cancelled()
+                    if window:
+                        shot = desktop.capture_window(window["address"])
+                        if focused and window_key(desktop.hypr("activewindow")) != window_key(window):
+                            raise RuntimeError("Focused window changed during capture")
+                        return shot
+                    shot = desktop.capture(monitor_name=None if monitor_name == "current" else monitor_name)
+                    if monitor_name is not None:
+                        return desktop.Capture(shot.image, shot.origin, shot.logical_size)
+                    return shot
+                finally:
+                    self.post_ui("capture_done", generation, generation=generation)
+
+            shot, reused = self.desktop_context.frame(generation, key, window, read, force=force)
+            if report is not None:
+                report(reused)
+            if session and not sampling:
+                self.guide_observation = fingerprint(shot, clean=True)
+            return shot
+
+    def native_guide_sample(self, session, generation):
+        with desktop.cancellable(generation):
+            active = desktop.hypr("activewindow")
+            if not session.relevant(active):
+                return None
+            shot = capture_toplevel(active)
+            if window_key(desktop.hypr("activewindow")) != window_key(active):
+                return None
+            return fingerprint(shot, clean=True)
 
     def show_point(self, point, label):
         if not self.cancelled.is_set():
@@ -842,32 +880,61 @@ class Assistant(QWidget):
 
     def observe_guidance(self):
         session = self.task.guidance
+        revision = self.desktop_context.revision, self.desktop_context.access_revision
+        now = time.monotonic()
         if (not session or session.status not in {"Waiting", "Away"} or self.busy
-                or self.recording or self.conversation_speaking or self.guide_sampling or (time.monotonic() < session.next_sample and session.revision == self.desktop_context.revision)):
+                or self.recording or self.conversation_speaking or self.guide_sampling
+                or (now < session.next_sample and (session.revision == revision or
+                                                    (session.candidate and session.revision[0] == revision[0])))):
             return
         self.guide_sampling = True
-        sample_generation = self.cancelled
-        session.revision = self.desktop_context.revision
+        generation = self.cancelled
+        wake = session.revision != revision
+        session.revision = revision
+
         def work():
+            observation = None
+            quiet = False
+            composited = False
             try:
-                with desktop.cancellable(sample_generation):
-                    observation = sample(session, session.target, lambda address: self.capture_screen(address, sampling=True, generation=sample_generation))
-            except Exception:
-                observation = None
-            self.post_ui("guide_sample", session, observation, sample_generation)
+                with desktop.cancellable(generation), self.desktop_context.use(generation):
+                    if (session.native_baseline and not wake and not session.candidate
+                            and now - session.last_composited < 6):
+                        try:
+                            native = self.native_guide_sample(session, generation)
+                            quiet = native is not None and not native.differs(session.native_baseline)
+                        except (OSError, RuntimeError, ValueError, desktop.subprocess.SubprocessError):
+                            pass
+                    if not quiet:
+                        observation = sample(session, session.target,
+                                             lambda address: self.capture_screen(address, sampling=True,
+                                                                                 generation=generation, force=True))
+                        composited = observation is not None
+            except (OSError, RuntimeError, ValueError, desktop.subprocess.SubprocessError):
+                pass
+            finally:
+                self.post_ui("guide_sample", session, observation, generation, quiet, composited)
         threading.Thread(target=work, daemon=True).start()
 
-    def guidance_sample(self, session, observation, generation):
+    def guidance_sample(self, session, observation, generation, quiet=False, composited=False):
         self.guide_sampling = False
         if self.conversation_capture:
             self.poll_conversation()
         if generation.is_set() or generation is not self.cancelled or session is not self.task.guidance or self.busy or self.recording or self.conversation_speaking or session.status not in {"Waiting", "Away"}:
             return
+        now = time.monotonic()
         session.idle_samples += 1
-        session.next_sample = time.monotonic() + min(3, 1 + session.idle_samples / 8)
+        session.next_sample = now + min(2, .4 + max(0, session.idle_samples - 3) * .2)
+        if composited:
+            session.last_composited = now
+        if quiet:
+            return
         if observation is None:
             session.candidate = None
+            session.next_sample = now + 2
             if session.status != "Away":
+                self.desktop_context.invalidate()
+                self.desktop_context.watch()
                 self.pointer.clear()
                 session.status = "Away"
                 print("Guidance paused: outside scope", flush=True)
@@ -875,15 +942,14 @@ class Assistant(QWidget):
             return
         if session.status == "Away":
             session.status = "Waiting"
-            self.set_status("Guidance · waiting")
             self.start_request("Reassess the guided application after returning to it.", automatic=True)
             return
         changed = session.observe(observation)
         if session.candidate:
-            # Confirm a detected change on the next timer tick, without waiting
-            # through the progressively longer idle polling interval.
-            session.next_sample = time.monotonic() + .4
-        if not changed and session.target:
+            session.next_sample = now + .18
+        if session.candidate:
+            self.pointer.clear()
+        elif not changed and session.target:
             self.show_point(session.target, session.last_highlighted_control)
         elif not changed and session.instruction:
             self.show_reply(session.instruction, waiting=True)
@@ -977,7 +1043,7 @@ class Assistant(QWidget):
             session.candidate = None
         previous_target = session.target if session else None
         if guided:
-            self.guide_timer.start(500)
+            self.guide_timer.start(125)
             self.guide_observation = None
             self.task.guidance_update = None
             session.status = "Observing"
@@ -985,6 +1051,7 @@ class Assistant(QWidget):
             self.voice_request = True
         self.busy = True
         self.cancelled = threading.Event()
+        self.desktop_context.begin(self.cancelled, continuing=automatic and guided)
         self.conversation_reasoning = self.conversation
         self.pointer.clear()
         self.hide()
@@ -1079,26 +1146,36 @@ class Assistant(QWidget):
                     else:
                         post("point", point, label)
 
-                for value in respond(
-                    self.brain,
-                    request_history,
-                    action,
-                    self.confirm,
-                    generation,
-                    self.capture_screen,
-                    mark,
-                    chunk,
-                    lambda state: post("status", state),
-                    context=self.desktop_context,
-                    task=request_task,
-                    user_request=not automatic,
-                    on_action=lambda point, phase: post("action_point", point, phase),
-                    on_annotations=lambda points: post("annotations", points),
-                ):
-                    result += value
+                request_capture = lambda *args, **kwargs: self.capture_screen(*args, generation=generation, **kwargs)
+                with self.desktop_context.use(generation):
+                    for value in respond(
+                        self.brain,
+                        request_history,
+                        action,
+                        self.confirm,
+                        generation,
+                        request_capture,
+                        mark,
+                        chunk,
+                        lambda state: post("status", state),
+                        context=self.desktop_context,
+                        task=request_task,
+                        user_request=not automatic,
+                        on_action=lambda point, phase: post("action_point", point, phase),
+                        on_annotations=lambda points: post("annotations", points),
+                    ):
+                        result += value
                 if guided and not generation.is_set():
-                    with desktop.cancellable(generation):
-                        current = sample(session, guided_point[0] if guided_point else None, lambda address: self.capture_screen(address, sampling=True, generation=generation))
+                    with desktop.cancellable(generation), self.desktop_context.use(generation):
+                        current = sample(session, guided_point[0] if guided_point else None,
+                                         lambda address: request_capture(address, sampling=True))
+                        try:
+                            native = self.native_guide_sample(session, generation)
+                        except (OSError, RuntimeError, ValueError, desktop.subprocess.SubprocessError):
+                            native = None
+                    if not generation.is_set():
+                        session.native_baseline = native
+                        session.last_composited = time.monotonic()
                     baseline = self.guide_observation
                     update = self.task.guidance_update
                     if current is None or baseline is None or current.differs(baseline):
@@ -1171,6 +1248,8 @@ class Assistant(QWidget):
 
     def finish(self, text, verified_reply=""):
         self.preview_timer.stop()
+        if not self.task.guidance or self.interaction.delegated:
+            self.desktop_context.end(self.cancelled)
         self.conversation_reasoning = False
         scope = self.interaction.delegated
         self.interaction.delegated = None
@@ -1222,7 +1301,13 @@ class Assistant(QWidget):
             if not update and session.status != "Away" and not session.instruction and self.guide_observation is None:
                 session.status = "Paused"
             session.candidate = None
-            session.next_sample = time.monotonic() + (5 if update and update["status"] == "unchanged" else 1)
+            session.next_sample = time.monotonic() + (2 if update and update["status"] == "unchanged" else .4)
+            session.revision = self.desktop_context.revision, self.desktop_context.access_revision
+            if session.status == "Waiting":
+                self.desktop_context.watch(session.window.get("pid"))
+            else:
+                self.desktop_context.watch()
+                self.desktop_context.end(self.cancelled)
             if session.status == "Completed":
                 self.guide_timer.stop()
                 self.pointer.clear()
@@ -1299,6 +1384,13 @@ class Assistant(QWidget):
 
     def cancel(self, preserve_guidance=False, preserve_conversation=False):
         self.cancelled.set()
+        self.desktop_context.end(self.cancelled)
+        self.desktop_context.watch()
+        if self.task.guidance:
+            self.task.guidance.baseline = None
+            self.task.guidance.native_baseline = None
+            self.task.guidance.candidate = None
+        self.guide_observation = None
         self.preview_timer.stop()
         self.interaction.pending = None
         self.interaction.paused = preserve_guidance
@@ -1497,6 +1589,8 @@ class Assistant(QWidget):
         if self.task.guidance:
             self.task.guidance.status = "Paused"
             self.guide_timer.stop()
+            self.desktop_context.end(self.cancelled)
+            self.desktop_context.watch()
         if self.busy:
             self.cancel(preserve_guidance=True, preserve_conversation=True)
         else:
@@ -1676,7 +1770,9 @@ class Assistant(QWidget):
                 self.bar_monitor = ""
             state = {
                 "monitor": self.bar_monitor,
-                "status": self.compact_status.toolTip() or self.compact_status.text(),
+                "status": (self.compact_status.toolTip() or self.compact_status.text()) +
+                          (" · Observing app" if self.task.guidance and self.task.guidance.status in {"Waiting", "Observing"}
+                           else " · Observing on demand" if self.busy and self.interaction.autonomous and not self.cancelled.is_set() else ""),
                 "query": (self.compact_query.toolTip() or self.compact_query.text()) if self.compact_query.text() else "",
                 "wave": self.wave.text(),
                 "repeat": not self.compact_repeat.isHidden(),

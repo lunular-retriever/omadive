@@ -15,6 +15,7 @@ from localdive.providers.openai_compat import vision_message
 
 from dive.desktop import Capture, active_capture, pixel_crop, run, cancellable
 from dive.local_http import run_cancellable
+from dive.observation import derived, window_key
 
 
 @dataclass(frozen=True)
@@ -52,21 +53,8 @@ def physical_control(element, elements):
 def accessibility_target(shot, target, *, alternatives=()):
     if not shot.window or not shot.window.get("pid"):
         return None
-    from localdive.a11y.atspi import AtspiSource
-    from localdive.perception.windows import Window
-
-    w = shot.window
     try:
-        window = Window(
-            int(w["address"], 16),
-            w.get("title", ""),
-            w.get("class", ""),
-            w["pid"],
-            tuple(w["at"] + w["size"]),
-        )
-        snapshot = AtspiSource(_WindowGeometry()).snapshot(
-            window=window, timeout_s=2, max_elements=400
-        )
+        snapshot = accessibility_snapshot(shot.window)
 
         def within(element):
             x, y = element.center
@@ -125,12 +113,10 @@ def run_ocr(image, *, tsv=False, cancelled=None, timeout=12):
 
 
 def ocr_target(shot, target, cancelled=None, *, alternatives=()):
-    # Tesseract reads small desktop fonts much better after modest scaling.
-    # Retain the logical geometry so matched text still maps to desktop pixels.
-    if max(shot.image.size) <= 1600:
-        image = shot.image.resize((shot.image.width * 2, shot.image.height * 2), Image.Resampling.LANCZOS)
-        shot = Capture(image, shot.origin, shot.logical_size, shot.window)
-    rows = list(csv.DictReader(io.StringIO(run_ocr(shot.image, tsv=True, cancelled=cancelled, timeout=3)), delimiter="\t"))
+    rows = ocr_rows(shot.image, cancelled, timeout=3)
+    # OCR boxes use the resolution passed to Tesseract.
+    scale = 2 if max(shot.image.size) <= 1600 else 1
+
     lines = {}
     for row in rows:
         if row["text"].strip():
@@ -152,7 +138,7 @@ def ocr_target(shot, target, cancelled=None, *, alternatives=()):
                 top = min(int(r["top"]) for r in segment)
                 right = max(int(r["left"]) + int(r["width"]) for r in segment)
                 bottom = max(int(r["top"]) + int(r["height"]) for r in segment)
-                matches.append(Target(*shot.to_desktop((left + right) // 2, (top + bottom) // 2), "OCR", target))
+                matches.append(Target(*shot.to_desktop((left + right) // (2 * scale), (top + bottom) // (2 * scale)), "OCR", target))
         if len(matches) == 1:
             return matches[0]
 
@@ -300,15 +286,22 @@ def sensitive_focused_field(w):
         return False
 
 
-def inspect_accessibility(w):
-    if not w or not w.get('pid'):
-        return {'error': 'No active accessible window'}
+def accessibility_snapshot(window):
     from localdive.a11y.atspi import AtspiSource
     from localdive.perception.windows import Window
 
-    window = Window(int(w['address'], 16), w.get('title', ''), w.get('class', ''),
-                    w['pid'], tuple(w['at'] + w['size']))
-    snapshot = AtspiSource(_WindowGeometry()).snapshot(window=window, timeout_s=2, max_elements=400)
+    def read():
+        desktop_window = Window(int(window['address'], 16), window.get('title', ''), window.get('class', ''),
+                                window['pid'], tuple(window['at'] + window['size']))
+        return AtspiSource(_WindowGeometry()).snapshot(window=desktop_window, timeout_s=2, max_elements=400)
+
+    return derived("accessibility", window_key(window), read)
+
+
+def inspect_accessibility(w):
+    if not w or not w.get('pid'):
+        return {'error': 'No active accessible window'}
+    snapshot = accessibility_snapshot(w)
     visible = [e for e in snapshot.elements if e.visible and e.name]
     # Dense settings panels often put toolbars and menus after hundreds of
     # individual sliders. Surface focused/menu/navigation controls first.
@@ -332,11 +325,25 @@ def inspect_accessibility(w):
 
 
 
+def ocr_rows(image, cancelled, *, timeout):
+    def read():
+        pixels = image
+        if max(pixels.size) <= 1600:
+            pixels = pixels.resize((pixels.width * 2, pixels.height * 2), Image.Resampling.LANCZOS)
+        raw = run_ocr(pixels, tsv=True, cancelled=cancelled, timeout=timeout)
+        return list(csv.DictReader(io.StringIO(raw), delimiter="\t"))
+
+    return derived("ocr", image, read)
+
+
 def read_ocr(shot, cancelled=None):
-    image = active_capture(shot).image
-    if max(image.size) <= 1600:
-        image = image.resize((image.width * 2, image.height * 2), Image.Resampling.LANCZOS)
-    return run_ocr(image, cancelled=cancelled)[:5000]
+    rows = ocr_rows(active_capture(shot).image, cancelled, timeout=12)
+    lines = {}
+    for row in rows:
+        if row["text"].strip():
+            key = tuple(row[k] for k in ("block_num", "par_num", "line_num"))
+            lines.setdefault(key, []).append(row["text"])
+    return "\n".join(" ".join(line) for line in lines.values())[:5000]
 
 
 def detail_capture(shot, point, radius=140):

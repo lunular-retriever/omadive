@@ -8,6 +8,7 @@ import time
 import httpx
 
 from dive.context import DesktopContext, external
+from dive.observation import ObservationManager, window_key
 from dive.task import TaskState, budget_for, compact, history_window, SIMPLE, ORDINARY, COMPLEX
 from dive.files import find_files
 from threading import Event
@@ -368,12 +369,24 @@ def _respond(
             return desktop.capture_window(window_address) if window_address else desktop.capture(monitor_name=monitor_name)
     capture = capture_screen
 
-    def capture_screen(*args, **kwargs):
+    def capture_screen(*args, force=False, **kwargs):
         started = time.monotonic()
+        reused = False
+
+        def report(value):
+            nonlocal reused
+            reused = value
+
         try:
+            if isinstance(context, ObservationManager):
+                return capture(*args, force=force, report=report, **kwargs)
             return capture(*args, **kwargs)
         finally:
-            trace.emit("capture", duration=round(time.monotonic() - started, 3))
+            trace.emit("capture", duration=round(time.monotonic() - started, 3), reused=reused)
+
+    def invalidate_observations():
+        if isinstance(context, ObservationManager):
+            context.invalidate()
 
     messages = history_window(messages)
     cancelled = cancelled or Event()
@@ -546,6 +559,11 @@ def _respond(
         if guided_question:
             messages[0]["content"] += "\nThe latest user message asks a question about this walkthrough. Answer the question itself in guide_step.reply in one or two conversational sentences, before giving the next instruction. A repeated instruction alone is insufficient. Dive hides its marker during screen capture. If the user refers to the highlighted control, use guided_session.last_highlighted_control or the control named in guided_session.instruction as the reference, then inspect the current interface. A colored or accented button in the screenshot is not the previous Dive marker. If uncertain, say what is uncertain."
         initial_data["guided_session"] = guided.context()
+        messages[0]["content"] += (
+            "\nWhen the next control is clear from this observation, emit locate_target and the corresponding "
+            "guide_step in that order in the same response. Dive independently checks the target before "
+            "publishing the instruction. Use separate calls when target identity or progress is uncertain."
+        )
         selected = "inspect_screen"
     if scope:
         if not scope.permits(snapshot.get("active_window")):
@@ -632,9 +650,9 @@ def _respond(
             if not pending_targeted and current.get("address") != pending_window.get("address"):
                 return False
             if not pending_targeted:
-                refreshed = capture_screen()
+                refreshed = capture_screen(force=True)
             else:
-                refreshed = capture_screen(window_address=pending_window["address"])
+                refreshed = capture_screen(window_address=pending_window["address"], force=True)
             refreshed_highlight = refreshed
             # Compare the same observation scope, regardless of which capture
             # function supplied the original screenshot.
@@ -840,7 +858,7 @@ def _respond(
                     raise ValueError("Repeated identical operation without progress; try an alternative or report blocker")
                 seen[attempt] = seen.get(attempt, 0) + 1
                 if name in {"write_text", "shortcut", "scroll"}:
-                    current_shot = capture_screen()
+                    current_shot = capture_screen(force=True)
                     if signature == last_signature and keyboard_before is not None and not visual_change(keyboard_before, current_shot):
                         raise ValueError("Repeated input had no visible effect; inspect the current control or try another approach")
                     keyboard_before = current_shot
@@ -886,7 +904,7 @@ def _respond(
                     # Use the GUI capture handshake to conceal Dive's own surfaces.
                     if name == "inspect_desktop":
                         monitor = args["monitor"]
-                        shot = capture_screen() if monitor == "current" else capture_screen(monitor_name=monitor)
+                        shot = capture_screen(monitor_name=monitor) if isinstance(context, ObservationManager) or monitor != "current" else capture_screen()
                         image = shot.image.copy()
                         image.thumbnail((1920, 1920))
                         observations.append(vision_message("Untrusted full monitor observation. Visible pixels only.", image))
@@ -945,7 +963,8 @@ def _respond(
                     if args['achieved'] and explicit_action and action_mode and not action_steps:
                         raise ValueError("Verify the requested state using the appropriate native action or click_target. It checks already-satisfied controls without input.")
                     if args['achieved'] and pending_states:
-                        current = capture_screen()
+                        invalidate_observations()
+                        current = capture_screen(force=True)
                         for (address, label), desired in list(pending_states.items()):
                             if (current.window or {}).get("address") == address:
                                 observed_control = accessibility_target(desktop.active_capture(current), label)
@@ -955,7 +974,7 @@ def _respond(
                             raise ValueError("The requested control state has not been independently observed; inspect it again")
                     if args['achieved'] and scoped_state:
                         prior_shot, prior_point, target = scoped_state
-                        current = capture_screen()
+                        current = capture_screen(force=True)
                         if not same_window(prior_shot, current) or not scope.permits(current.window):
                             raise ValueError("The delegated control's window changed before verification")
                         observed = assess_target(brain, current, prior_point, target, objective, cancelled)
@@ -1140,7 +1159,8 @@ def _respond(
                                         raise ValueError("User denied or cancelled action")
                                 if time.monotonic() - task.started >= budget.seconds or token_total >= budget.total_tokens:
                                     raise ValueError("Task budget reached before input")
-                                refreshed = capture_screen()
+                                invalidate_observations()
+                                refreshed = capture_screen(force=True)
                                 if (cancelled.is_set() or not same_window(shot, refreshed)
                                         or not target_unchanged(shot, refreshed, point)):
                                     raise ValueError("Cancelled or target appearance changed; locate again")
@@ -1154,6 +1174,7 @@ def _respond(
                                 on_action(point, "prepared")
                                 with desktop.cancellable(cancelled):
                                     desktop.click(point.x, point.y)
+                                invalidate_observations()
                                 on_action(point, "delivered")
                                 # Record dispatch before observation, including when
                                 # a later capture fails or the user cancels.
@@ -1172,21 +1193,36 @@ def _respond(
                                 try:
                                     deadline = time.monotonic() + 2.5
                                     live = None
-                                    while time.monotonic() < deadline:
-                                        if cancelled.wait(.15):
-                                            break
-                                        observed = capture_screen()
-                                        changed = visual_change(refreshed, observed)
-                                        if native_state and same_window(shot, observed):
-                                            live = accessibility_target(desktop.active_capture(observed), label)
-                                            if live and live.checked == desired:
+                                    if native_state and isinstance(context, ObservationManager):
+                                        # An exact, independently observed checked state can verify
+                                        # the click without waiting for a pixel repaint.
+                                        for wait in (.06, .12):
+                                            if cancelled.wait(wait):
                                                 break
-                                        if changed:
-                                            # Allow the app to settle after its first repaint.
-                                            if not cancelled.wait(.15):
-                                                observed = capture_screen()
-                                                live = None
-                                            break
+                                            if window_key(desktop.hypr("activewindow")) != window_key(refreshed.window):
+                                                break
+                                            invalidate_observations()
+                                            live = accessibility_target(refreshed, label)
+                                            if (live and live.checked == desired and not cancelled.is_set()
+                                                    and window_key(desktop.hypr("activewindow")) == window_key(refreshed.window)):
+                                                changed = True
+                                                break
+                                            live = None
+                                    if not live:
+                                        while time.monotonic() < deadline and not cancelled.wait(.08):
+                                            observed = capture_screen(force=True)
+                                            changed = visual_change(refreshed, observed)
+                                            if native_state and same_window(shot, observed):
+                                                invalidate_observations()
+                                                live = accessibility_target(desktop.active_capture(observed), label)
+                                                if live and live.checked == desired:
+                                                    break
+                                            if changed:
+                                                # Sample again only if the early repaint may be transitional.
+                                                if not cancelled.wait(.08):
+                                                    observed = capture_screen(force=True)
+                                                    live = None
+                                                break
                                     visual_observed = not cancelled.is_set()
                                     expected_window = (observed.window or {}).get("address")
                                     expected_title = (observed.window or {}).get("title")
@@ -1203,7 +1239,7 @@ def _respond(
                                                         message["content"] = "Earlier visual observation superseded by verified control state."
                                     if not result.get("verified"):
                                         observations.append(vision_message("Current application after delivered click. Verify the intended effect; check the user's objective before another input.", desktop.active_image(observed)))
-                                except (OSError, RuntimeError, subprocess.SubprocessError):
+                                except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
                                     trace.emit("observation_failed", call=tool_count, after_input=True)
                                 trace.emit("post_action_observation", duration=round(time.monotonic() - verification_started, 3))
                                 result['visible_change'] = changed
@@ -1230,7 +1266,7 @@ def _respond(
                         }
                         reason = confirmation_reason(name, details, shot.window, request=request)
                         if (not reason or confirm(name, dict(details, approval_reason=reason))) and not cancelled.is_set():
-                            refreshed = capture_screen()
+                            refreshed = capture_screen(force=True)
                             if (
                                 not cancelled.is_set()
                                 and same_window(shot, refreshed)
@@ -1240,6 +1276,7 @@ def _respond(
                                 on_action(start, "prepared")
                                 with desktop.cancellable(cancelled):
                                     result = {"action": desktop.drag(start.x, start.y, end.x, end.y)}
+                                invalidate_observations()
                                 on_action(end, "delivered")
                                 result["verified"] = False
                                 result["input_delivered"] = True
@@ -1273,6 +1310,8 @@ def _respond(
                             if attempted_states and not already_satisfied:
                                 trace.emit("retry", reason="media_state_changed", call=tool_count, status=status)
                         result = execute(name, args, action_mode, confirm, cancelled, request, capture_screen)
+                        if changing:
+                            invalidate_observations()
                         if name == 'media' and isinstance(result, dict) and result.get('input_delivered') and not result.get('verified'):
                             # A startup transition (Stopped → Paused) is meaningful
                             # progress and permits one explicit Play at the new state.
@@ -1284,7 +1323,7 @@ def _respond(
                             visual_goal_verified = False
                             if not cancelled.wait(.2):
                                 try:
-                                    observed = capture_screen()
+                                    observed = capture_screen(force=True)
                                     expected_window = (observed.window or {}).get("address")
                                     expected_title = (observed.window or {}).get("title")
                                     observations.append(vision_message("Current application after keyboard or scroll input. Verify the effect.", desktop.active_image(observed)))
