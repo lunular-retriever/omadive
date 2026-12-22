@@ -134,6 +134,17 @@ class AuthorizationTests(unittest.TestCase):
             )
             self.assertEqual(brain.selected, expected)
 
+    def test_explicit_launch_uses_requested_name(self):
+        from dive.planner import ACTION_TOOLS, respond
+        from types import SimpleNamespace
+        from threading import Event
+
+        reply = SimpleNamespace(content="", tool_calls=[{"id": "1", "function": {"name": "launch", "arguments": '{"desktop_id":"invented.desktop"}'}}])
+        brain = SimpleNamespace(stream_plan=lambda *_: reply)
+        with patch.dict(ACTION_TOOLS, {"launch": (lambda desktop_id: {"launched": desktop_id, "verified": True}, ACTION_TOOLS["launch"][1])}):
+            result = "".join(respond(brain, [{"role": "system", "content": ""}, {"role": "user", "content": "Please open Calculator."}], True, lambda *_: False, Event()))
+        self.assertEqual(result, "Opened Calculator.")
+
     def test_guidance_denial(self):
         self.assertIn(
             "error",

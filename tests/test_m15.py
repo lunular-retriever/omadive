@@ -39,6 +39,16 @@ class M15Tests(unittest.TestCase):
         self.assertIsNotNone(confirmation_reason("shortcut", {"keys": "Return"}, {"class": "foot"}, evidence=nav))
         self.assertIsNotNone(confirmation_reason("shortcut", {"keys": "Return"}, {"class": "firefox", "sensitive_input": True}, evidence=nav))
 
+    def test_verified_navigation_does_not_bypass_consequential_confirmation(self):
+        window = {"class": "firefox", "title": "Browser"}
+        evidence = {"matches": True, "label": "Continue", "effect": "navigation", "nearby": "Continue to next page"}
+        self.assertIsNone(confirmation_reason("click_target", {"target": "Continue"}, window, request="Navigate to next page", evidence=evidence))
+        self.assertIsNotNone(confirmation_reason("click_target", {"target": "Continue"}, window, request="Navigate to next page",
+                                                evidence=dict(evidence, nearby="Continue to Confirm payment")))
+        self.assertIsNotNone(confirmation_reason("click_target", {"target": "Allow"}, window, request="Navigate to next page", evidence=evidence))
+        self.assertIsNotNone(confirmation_reason("click_target", {"target": "Continue"}, window, request="Navigate to next page",
+                                                evidence=dict(evidence, matches=False)))
+
     def test_app_alias_resolution(self):
         entries = {"tidal-hifi.desktop": {"name": "TIDAL Hi-Fi", "generic": "Music", "class": "tidal-hifi", "executable": "tidal-hifi"},
                    "folio.desktop": {"name": "Files", "generic": "File Manager", "class": "folio", "executable": "folio"}}

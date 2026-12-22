@@ -22,6 +22,9 @@ class ContextTests(unittest.TestCase):
     def test_simple_routing_does_not_force_multistep_launch(self):
         self.assertEqual(initial_tool("switch to workspace 3.", True), "workspace")
         self.assertEqual(budget_for("switch to workspace 3.", "workspace"), SIMPLE)
+        self.assertEqual(initial_tool("disable force breeze theme.", True), "click_target")
+        self.assertIsNone(initial_tool("disable force breeze theme and open firefox.", True))
+        self.assertEqual(initial_tool("open about:preferences in firefox", True), "open_location")
         request = "open calculator and move it to workspace 4"
         self.assertIsNone(initial_tool(request, True))
         self.assertEqual(budget_for(request, None), ORDINARY)

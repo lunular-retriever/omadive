@@ -130,7 +130,7 @@ def ocr_target(shot, target, cancelled=None, *, alternatives=()):
     if max(shot.image.size) <= 1600:
         image = shot.image.resize((shot.image.width * 2, shot.image.height * 2), Image.Resampling.LANCZOS)
         shot = Capture(image, shot.origin, shot.logical_size, shot.window)
-    rows = list(csv.DictReader(io.StringIO(run_ocr(shot.image, tsv=True, cancelled=cancelled)), delimiter="\t"))
+    rows = list(csv.DictReader(io.StringIO(run_ocr(shot.image, tsv=True, cancelled=cancelled, timeout=3)), delimiter="\t"))
     lines = {}
     for row in rows:
         if row["text"].strip():
@@ -209,7 +209,14 @@ def locate(shot: Capture, target: str, *, use_ocr=True, cancelled=None, timing=N
             if cancelled is not None and cancelled.is_set():
                 raise RuntimeError("Cancelled")
             started = time.monotonic()
-            found = ocr_target(shot, candidates[0], cancelled, alternatives=candidates[1:])
+            try:
+                found = ocr_target(shot, candidates[0], cancelled, alternatives=candidates[1:])
+            except subprocess.TimeoutExpired:
+                # OCR is optional for localization. Continue to visual grounding
+                # when a local OCR worker is slow, preserving cancellation.
+                found = None
+                if timing:
+                    timing("ocr_timeout")
             if timing:
                 timing("ocr", duration=round(time.monotonic() - started, 3), matched=bool(found))
             if found:

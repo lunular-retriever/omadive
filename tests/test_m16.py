@@ -2,13 +2,14 @@
 import unittest
 import json
 import sys
+import subprocess
 import time
 from threading import Event, Timer
 from types import SimpleNamespace
 from unittest.mock import patch
 from PIL import Image, ImageDraw
 from dive import desktop
-from dive.grounding import Target, accessibility_target, ocr_target, target_unchanged
+from dive.grounding import Target, accessibility_target, locate, ocr_target, target_unchanged
 from dive.planner import explicit_checked, respond
 from dive.task import TaskState
 from dive.highlight import Highlight
@@ -68,11 +69,39 @@ class M16Tests(unittest.TestCase):
         brain = SimpleNamespace(stream_plan=plan)
         task = TaskState()
         target = Target(150, 100, 'AT-SPI', 'Force Breeze Theme', False, role='checkbox')
-        with patch('dive.planner.locate', return_value=target), patch('dive.desktop.hypr', return_value=window), patch('dive.desktop.click') as click:
+        with patch('dive.planner.locate', return_value=target), patch('dive.planner.accessibility_target', return_value=target), patch('dive.desktop.hypr', return_value=window), patch('dive.desktop.click') as click:
             reply = ''.join(respond(brain, [{'role': 'system', 'content': ''}, {'role': 'user', 'content': 'Disable Force Breeze Theme.'}], True, capture_screen=lambda: shot, context=context, task=task))
             self.assertEqual(task.status, 'completed')
             self.assertEqual(reply, 'Already disabled.')
             click.assert_not_called()
+
+    def test_stale_already_satisfied_state_blocks_completion(self):
+        window = {'address': '0x1', 'class': 'fixture', 'title': 'Settings', 'at': [0, 0], 'size': [700, 300]}
+        shot = desktop.Capture(Image.new('RGB', (700, 300)), (0, 0), (700, 300), window)
+        context = SimpleNamespace(previous='0x1', snapshot=lambda refresh=False: {'active_window': window})
+        calls = iter([('click_target', {'target': 'Force Breeze Theme'}),
+                      ('verify_outcome', {'achieved': True, 'evidence': 'Unchecked', 'reply': 'Already disabled.'})])
+
+        def plan(*_):
+            call = next(calls, None)
+            if call is None:
+                return SimpleNamespace(content='Done.', tool_calls=[])
+            name, args = call
+            return SimpleNamespace(content='', tool_calls=[{'id': name, 'function': {'name': name, 'arguments': json.dumps(args)}}])
+
+        task = TaskState()
+        original = Target(150, 100, 'AT-SPI', 'Force Breeze Theme', False, role='checkbox')
+        changed = Target(150, 100, 'AT-SPI', 'Force Breeze Theme', True, role='checkbox')
+        with patch('dive.planner.locate', return_value=original), patch('dive.planner.accessibility_target', return_value=changed), patch('dive.desktop.hypr', return_value=window), patch('dive.desktop.click') as click:
+            reply = ''.join(respond(SimpleNamespace(stream_plan=plan), [{'role': 'system', 'content': ''}, {'role': 'user', 'content': 'Disable Force Breeze Theme.'}], True, capture_screen=lambda: shot, context=context, task=task))
+            self.assertNotEqual(task.status, 'completed')
+            self.assertNotEqual(reply, 'Already disabled.')
+            click.assert_not_called()
+
+    def test_localization_ocr_timeout_falls_back_to_visual_grounding(self):
+        shot = desktop.Capture(Image.new('RGB', (100, 100)), (0, 0), (100, 100))
+        with patch('dive.grounding.accessibility_target', return_value=None), patch('dive.grounding.ocr_target', side_effect=subprocess.TimeoutExpired('tesseract', 3)), patch('dive.grounding.run_cancellable', return_value='{"x":500,"y":500}'):
+            self.assertEqual(locate(shot, 'Plus button'), Target(50, 50, 'Deixis'))
 
     def test_desired_state_long_accessible_label(self):
         label = "Force KDE's Breeze theme when Easy Effects starts"
@@ -94,6 +123,12 @@ class M16Tests(unittest.TestCase):
         crop = desktop.pixel_crop(shot, (3, 3, 8, 8))
         self.assertEqual(crop.origin, (-798, 19))
         self.assertEqual(crop.logical_size, (4, 4))
+
+    def test_subprocess_large_input_survives_communication_polling(self):
+        data = b'x' * 1000000
+        with desktop.cancellable(Event()):
+            result = desktop.run(sys.executable, '-c', 'import sys,time; time.sleep(.25); print(len(sys.stdin.buffer.read()))', input_data=data, timeout=2)
+        self.assertEqual(result.strip(), b'1000000')
 
     def test_subprocess_input_cancellation(self):
         cancelled = Event()

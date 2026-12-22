@@ -6,7 +6,8 @@ import json
 import re
 import subprocess
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
@@ -50,8 +51,13 @@ def run(*args, timeout=8, input_data=None):
             args, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             timeout=timeout, input=input_data,
         ).stdout
+    # When a communicate call times out, retrying with input=None can leave
+    # an unfinished stdin pipe unwritten. Keep one communication worker for
+    # input-bearing commands and kill the child on cancellation or timeout.
+    workers = ThreadPoolExecutor(max_workers=1) if input_data is not None else nullcontext()
     with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          stdin=subprocess.PIPE if input_data is not None else None) as process:
+                          stdin=subprocess.PIPE if input_data is not None else None) as process, workers as executor:
+        receive = executor.submit(process.communicate, input_data).result if executor else process.communicate
         deadline = time.monotonic() + timeout
         try:
             while True:
@@ -60,14 +66,14 @@ def run(*args, timeout=8, input_data=None):
                 if remaining <= 0:
                     raise subprocess.TimeoutExpired(args, timeout)
                 try:
-                    output, error = process.communicate(input=input_data, timeout=min(0.1, remaining))
+                    output, error = receive(timeout=min(0.1, remaining))
                     break
-                except subprocess.TimeoutExpired:
-                    input_data = None  # communicate retains the unfinished input buffer
+                except (subprocess.TimeoutExpired, TimeoutError):
                     continue
         except BaseException:
             process.kill()
-            process.communicate()
+            if executor is None:
+                process.communicate()
             raise
         if process.returncode:
             raise subprocess.CalledProcessError(process.returncode, args, output, error)
@@ -453,6 +459,7 @@ def application_entries():
                     "generic": entry.get("GenericName", ""),
                     "class": entry.get("StartupWMClass", ""),
                     "executable": Path(executable[0]).name if executable else "",
+                    "exec_args": executable,
                     "browser": "WebBrowser" in entry.get("Categories", "").split(";"),
                     "accepts_url": any(code in entry.get("Exec", "") for code in ("%u", "%U")),
                 }
@@ -550,7 +557,8 @@ def open_location(location, application=None):
     if not isinstance(location, str) or not location or len(location) > 2048:
         raise ValueError("Invalid location")
     url = urlparse(location)
-    if url.scheme in ("https", "http") and url.netloc:
+    internal_settings = location in {"about:preferences", "chrome://settings", "edge://settings"}
+    if (url.scheme in ("https", "http") and url.netloc) or (application and internal_settings):
         target = location
     else:
         target = Path(location).expanduser()
@@ -568,15 +576,25 @@ def open_location(location, application=None):
     command = ["xdg-open", target]
     if application:
         key, entry = resolve_application(application)
-        if url.scheme not in {"https", "http"} or not entry["browser"] or not entry["accepts_url"]:
+        if (url.scheme not in {"https", "http"} and not internal_settings) or not entry["browser"] or not entry["accepts_url"]:
             raise ValueError("Named application must be an installed web browser accepting URLs")
-        command = ["gtk-launch", key.removesuffix(".desktop"), target]
+        if internal_settings:
+            # GIO may turn browser-internal schemes into file URIs. Pass the
+            # exact allowlisted URI through the installed entry's URL argument.
+            # Only accept standalone URL field codes; never evaluate shell text.
+            argv = entry["exec_args"]
+            if not any(arg in {"%u", "%U"} for arg in argv) or any(
+                    "%" in arg and arg not in {"%u", "%U"} for arg in argv):
+                raise ValueError("Browser entry cannot accept an internal settings URI directly")
+            command = [target if arg in {"%u", "%U"} else arg for arg in argv]
+        else:
+            command = ["gtk-launch", key.removesuffix(".desktop"), target]
     process = subprocess.Popen(command, stdin=subprocess.DEVNULL,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                start_new_session=True)
     workspace_id = current_workspace()
-    name = (url.hostname or Path(target).name).casefold()
-    stem = Path(target).stem.casefold() if not url.hostname else name
+    name = "" if internal_settings else (url.hostname or Path(target).name).casefold()
+    stem = "" if internal_settings else (Path(target).stem.casefold() if not url.hostname else name)
     for _ in range(50):
         active = hypr("activewindow")
         title = active.get("title", "").casefold()
@@ -586,6 +604,10 @@ def open_location(location, application=None):
                         "workspace": active["workspace"]["id"], "verified": True}
             if active["address"] not in before or before[active["address"]] != active.get("title"):
                 observed = {"window": active["address"], "title": active.get("title"), "workspace": active["workspace"]["id"]}
+                if internal_settings and active.get("class", "").casefold() in application_aliases(key, entry) and re.match(r"^settings(?:$|\s*[-—])", title):
+                    # Settings-like titles are useful observations, but the
+                    # actual destination must still be inspected by the planner.
+                    break
         if process.poll() not in (None, 0):
             raise RuntimeError("Default application failed to open location")
         pause(0.1)

@@ -92,8 +92,22 @@ def confirmation_reason(name, args, window=None, point=None, request='', evidenc
             # Generic dialog buttons need actual context. A verified ordinary
             # navigation/settings dialog can proceed when independent evidence
             # contains no risk terms.
-            if not evidence or evidence.get('effect') != 'ordinary_dialog':
-                return 'confirmation_control'
+            if evidence and evidence.get('effect') == 'ordinary_dialog':
+                return None
+            # A visibly verified Continue/OK navigation step can be routine,
+            # but permission, agreement and authorization controls stay gated.
+            generic_labels = {label.strip().casefold() for label in labels} & CONFIRM_CONTROL
+            if (evidence and evidence.get('matches') is True
+                    and evidence.get('effect') == 'navigation'
+                    and generic_labels <= {'continue', 'ok'}
+                    and target.casefold() in generic_labels
+                    and evidence.get('label', '').strip().casefold() == target.casefold()
+                    and re.search(r'\b(navigate|open|go to|visit|browse|continue|next page)\b', request, re.I)
+                    and re.search(r'\b' + re.escape(target) + r'\b', evidence.get('nearby', ''), re.I)
+                    and not HIGH_CONSEQUENCE_CONTEXT.search(evidence.get('nearby', ''))
+                    and not (window or {}).get('sensitive_input')):
+                return None
+            return 'confirmation_control'
         return None
     return 'unclassified_operation'
 
