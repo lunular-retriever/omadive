@@ -50,11 +50,11 @@ def physical_control(element, elements):
     return next(iter(children.values())) if len(children) == 1 else element if not children else None
 
 
-def accessibility_target(shot, target, *, alternatives=()):
+def accessibility_target(shot, target, *, alternatives=(), fresh=False):
     if not shot.window or not shot.window.get("pid"):
         return None
     try:
-        snapshot = accessibility_snapshot(shot.window)
+        snapshot = accessibility_snapshot(shot.window, fresh=fresh)
 
         def within(element):
             x, y = element.center
@@ -81,7 +81,11 @@ def accessibility_target(shot, target, *, alternatives=()):
                     pattern = r"\b" + r"\b.*\b".join(map(re.escape, words)) + r"\b"
                     candidates = [e for e in interactive if e.role in {"checkbox", "switch", "radio"}
                                   and e.checked is not None and re.search(pattern, e.name.casefold())]
-            if not candidates and re.search(r"\b(hamburger|main menu|application menu|menu button|three.line|three horizontal line)\b", target, re.I):
+            menu_description = re.fullmatch(
+                r"(?:open\s+|show\s+)?(?:the\s+)?(?:(?:firefox|browser|app|window)\s+)?"
+                r"(?:hamburger(?:\s+menu)?|main menu|application menu|menu button|three.line|three horizontal line)"
+                r"(?:\s+(?:menu|button|icon))?(?:\s+(?:at|in|on|near)\b.*)?", target, re.I)
+            if not candidates and menu_description:
                 menu_names = {"more actions", "menu", "main menu", "application menu", "more options"}
                 candidates = [e for e in interactive if within(e) and (
                     e.name.casefold() in menu_names or (e.role == "button" and re.search(
@@ -182,6 +186,10 @@ def locate(shot: Capture, target: str, *, use_ocr=True, cancelled=None, timing=N
         candidates = [exact]
         if match:
             candidates.append(match.group(1).strip("\"' "))
+        menu_item = re.fullmatch(r"(?:the )?(.+?)\s+(?:in|from)\s+(?:the\s+)?"
+                                 r"(?:hamburger|main|application|open|browser)\s+menu", exact, re.I)
+        if menu_item:
+            candidates.append(menu_item.group(1).strip("\"' "))
         if cancelled is not None and cancelled.is_set():
             raise RuntimeError("Cancelled")
         started = time.monotonic()
@@ -286,7 +294,7 @@ def sensitive_focused_field(w):
         return False
 
 
-def accessibility_snapshot(window):
+def accessibility_snapshot(window, *, fresh=False):
     from localdive.a11y.atspi import AtspiSource
     from localdive.perception.windows import Window
 
@@ -295,7 +303,7 @@ def accessibility_snapshot(window):
                                 window['pid'], tuple(window['at'] + window['size']))
         return AtspiSource(_WindowGeometry()).snapshot(window=desktop_window, timeout_s=2, max_elements=400)
 
-    return derived("accessibility", window_key(window), read)
+    return read() if fresh else derived("accessibility", window_key(window), read)
 
 
 def inspect_accessibility(w):

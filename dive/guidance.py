@@ -3,7 +3,6 @@
 from dataclasses import dataclass, field
 import re
 import os
-import hashlib
 
 from PIL import Image, ImageChops, ImageDraw
 
@@ -20,7 +19,7 @@ class Observation:
     key: tuple
     image: Image.Image
     mask: Image.Image
-    controls: bytes | None = None
+    controls: tuple[bool | None, bool | None] | None = None
 
     def differs(self, other):
         if self.key != other.key:
@@ -103,7 +102,7 @@ class GuidedSession:
                     last_highlighted_control=self.last_highlighted_control)
 
 
-def sample(session, target=None, capture=None):
+def sample(session, target=None, capture=None, *, baseline=None):
     """Only capture the currently focused, explicitly scoped window."""
     active = desktop.hypr('activewindow')
     if not session.relevant(active):
@@ -112,14 +111,13 @@ def sample(session, target=None, capture=None):
     if desktop.hypr('activewindow').get('address') != active['address']:
         return None
     observation = fingerprint(shot, clean=True) if capture else fingerprint(shot, target, session.bubble_bounds)
-    if target and target.source == "AT-SPI":
-        from dive.grounding import inspect_accessibility
+    if (target and target.source == "AT-SPI" and baseline and baseline.controls is not None
+            and not observation.differs(baseline)):
+        from dive.grounding import accessibility_target
         try:
-            elements = inspect_accessibility(active).get("elements", [])
-            states = [(e["role"], e["checked"], e["selected"], e["expanded"], e["enabled"])
-                      for e in elements if e["name"] == target.label]
-            if states:
-                observation.controls = hashlib.sha256(repr(states).encode()).digest()
+            live = accessibility_target(shot, target.label or "", fresh=True)
+            if live and live.bounds == target.bounds:
+                observation.controls = live.checked, live.expanded
         except (ValueError, RuntimeError, OSError):
             pass
     return observation

@@ -893,6 +893,7 @@ class Assistant(QWidget):
         self.guide_sampling = True
         generation = self.cancelled
         wake = session.revision != revision
+        access_wake = session.revision[1] != revision[1] or bool(session.candidate and session.candidate.controls is not None)
         session.revision = revision
 
         def work():
@@ -915,9 +916,10 @@ class Assistant(QWidget):
                         except (OSError, RuntimeError, ValueError, desktop.subprocess.SubprocessError):
                             pass
                     if not quiet:
-                        observation = sample(session, session.target,
+                        observation = sample(session, session.target if access_wake else None,
                                              lambda address: self.capture_screen(address, sampling=True,
-                                                                                 generation=generation, force=True))
+                                                                                 generation=generation, force=True),
+                                             baseline=session.baseline)
                         composited = observation is not None
             except (OSError, RuntimeError, ValueError, desktop.subprocess.SubprocessError):
                 pass
@@ -1183,8 +1185,11 @@ class Assistant(QWidget):
                         result += value
                 if guided and not generation.is_set():
                     with desktop.cancellable(generation), self.desktop_context.use(generation):
-                        current = sample(session, guided_point[0] if guided_point else None,
-                                         lambda address: request_capture(address, sampling=True))
+                        current = sample(session, capture=lambda address: request_capture(address, sampling=True))
+                        if current and guided_point:
+                            point = guided_point[0]
+                            if point.source == "AT-SPI" and (point.checked is not None or point.expanded is not None):
+                                current.controls = point.checked, point.expanded
                         try:
                             native = self.native_guide_sample(session, generation)
                         except (OSError, RuntimeError, ValueError, desktop.subprocess.SubprocessError):

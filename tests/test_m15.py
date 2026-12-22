@@ -75,3 +75,8 @@ class M15Tests(unittest.TestCase):
             self.assertEqual((target.x, target.y, target.label), (960, 20, "More Actions"))
             self.assertEqual(snapshot.call_args.kwargs["max_elements"], 400)
             self.assertEqual(inspect_accessibility(window)["elements"][0]["name"], "More Actions")
+            self.assertIsNone(accessibility_target(shot, "Settings in the hamburger menu"))
+            controls.append(SimpleNamespace(role="menu item", name="Settings", visible=True, enabled=True,
+                            checked=None, expanded=None, box=(860, 110, 125, 30), center=(922, 125)))
+            target = accessibility_target(shot, "Settings in the hamburger menu", alternatives=("Settings",))
+            self.assertEqual((target.x, target.y, target.label), (922, 125, "Settings"))

@@ -10,7 +10,7 @@ from PIL import Image
 
 from dive.desktop import Capture
 from dive.grounding import Target, ocr_target, read_ocr
-from dive.guidance import GuidedSession
+from dive.guidance import GuidedSession, fingerprint, sample
 from dive.planner import _respond
 from dive.task import TaskState
 from dive.observation import ObservationManager
@@ -63,6 +63,23 @@ class ObservationTests(unittest.TestCase):
             self.assertEqual((target.x, target.y), (10, 15))
             run.assert_called_once()
 
+
+    def test_visible_progress_skips_redundant_accessibility_scan(self):
+        window = dict(self.window, pid=42, workspace={"id": 4}, **{"class": "fixture"})
+        before = Capture(self.shot.image, self.shot.origin, self.shot.logical_size, window)
+        after = Capture(Image.new("RGB", self.shot.image.size, "white"), before.origin, before.logical_size, window)
+        guide = GuidedSession("Open menu", window)
+        target = Target(10, 10, "AT-SPI", "Menu", expanded=False, bounds=(5, 5, 10, 10))
+        baseline = fingerprint(before, clean=True)
+        baseline.controls = None, False
+        with patch("dive.desktop.hypr", return_value=window), patch("dive.grounding.accessibility_target") as accessibility:
+            observed = sample(guide, target, lambda _: after, baseline=baseline)
+            self.assertTrue(observed.differs(baseline))
+            accessibility.assert_not_called()
+            accessibility.return_value = Target(10, 10, "AT-SPI", "Menu", expanded=True, bounds=target.bounds)
+            checked = sample(guide, target, lambda _: before, baseline=baseline)
+            self.assertTrue(checked.differs(baseline))
+            accessibility.assert_called_once_with(before, "Menu", fresh=True)
 
     def test_bundled_guide_checks_target_before_publishing(self):
         window = dict(self.window, pid=42, workspace={"id": 4}, **{"class": "fixture"})

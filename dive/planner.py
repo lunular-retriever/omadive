@@ -1226,8 +1226,11 @@ def _respond(
                                                 break
                                             live = None
                                     if not live:
-                                        while time.monotonic() < deadline and not cancelled.wait(.08):
+                                        delay = .08
+                                        while (time.monotonic() < deadline
+                                               and not cancelled.wait(min(delay, max(0, deadline - time.monotonic())))):
                                             observed = capture_screen(force=True)
+                                            delay = min(.4, delay * 1.8)
                                             changed = visual_change(refreshed, observed)
                                             if native_state and same_window(shot, observed):
                                                 invalidate_observations()
