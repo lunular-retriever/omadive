@@ -1275,6 +1275,9 @@ class Assistant(QWidget):
             self.show_compact("Paused · your control")
             return
         self.status.setText("Cancelled" if self.cancelled.is_set() else "Ready · Local")
+        if self.cancelled.is_set() and not self.conversation:
+            # A late worker settlement must not reopen an assistant the user stopped.
+            return
         if self.voice_request or (text and len(text) <= 460):
             self.set_status(
                 (self.task.status.capitalize())

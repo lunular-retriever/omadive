@@ -114,8 +114,10 @@ ShellRoot {
                         visible: ["ring", "point", "rectangle", "region", "number"].includes(parent.kind)
                         width: parent.kind === "point" ? 12 : parent.kind === "number" ? 28 : parent.kind === "ring" ? 44 : parent.modelData.w
                         height: parent.kind === "point" || parent.kind === "ring" || parent.kind === "number" ? width : parent.modelData.h
-                        x: ["ring", "point", "number"].includes(parent.kind) ? -width / 2 : 0
-                        y: ["ring", "point", "number"].includes(parent.kind) ? -height / 2 : 0
+                        x: parent.kind === "number" ? Math.max(4 - parent.x, Math.min(12, surface.width - parent.x - width - 4))
+                           : ["ring", "point"].includes(parent.kind) ? -width / 2 : 0
+                        y: parent.kind === "number" ? Math.max(4 - parent.y, -height - 6)
+                           : ["ring", "point"].includes(parent.kind) ? -height / 2 : 0
                         radius: ["ring", "point", "number"].includes(parent.kind) ? width / 2 : 5
                         color: parent.kind === "region" ? Qt.alpha(surface.accent, .18) : parent.kind === "point" || parent.kind === "number" ? surface.accent : "transparent"
                         border.color: surface.accent
@@ -128,10 +130,17 @@ ShellRoot {
                             font.bold: true
                         }
                     }
+                    Rectangle {
+                        visible: parent.kind === "number"
+                        x: -9; y: -9; width: 18; height: 18; radius: 9
+                        color: "transparent"
+                        border.color: surface.accent
+                        border.width: 2
+                    }
                     Text {
                         visible: ["pointer", "arrow", "label"].includes(parent.kind)
-                        x: parent.kind === "pointer" ? 0 : 10
-                        y: parent.kind === "pointer" ? -5 : 4
+                        x: parent.kind === "pointer" ? 0 : Math.max(4 - parent.x, Math.min(10, surface.width - parent.x - implicitWidth - 4))
+                        y: parent.kind === "pointer" ? -5 : Math.max(4 - parent.y, Math.min(4, surface.height - parent.y - implicitHeight - 4))
                         text: parent.kind === "pointer" ? "◤" : parent.kind === "arrow" ? "↖  " + parent.modelData.label : parent.modelData.label
                         textFormat: Text.PlainText
                         font.pixelSize: parent.kind === "pointer" ? 32 : 16

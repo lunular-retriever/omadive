@@ -38,6 +38,7 @@ with patch.object(assistant, "start_request") as start:
     start.assert_not_called()
 assistant.finish("Stale reply")
 assert not assistant.compact_response.text()
+assert not assistant.isVisible() and not assistant.compact.isVisible()
 assistant.server.close()
 runtime.cleanup()
 print("Guidance pause/resume, scope pause, cancellation and late result suppression passed")
