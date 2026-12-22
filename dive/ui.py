@@ -261,6 +261,9 @@ class Assistant(QWidget):
         self.activity = QTimer(self)
         self.activity.timeout.connect(self.update_wave)
         self.activity.start(100)
+        self.voice_idle_timer = QTimer(self)
+        self.voice_idle_timer.timeout.connect(self.release_idle_voice)
+        self.voice_idle_timer.start(30000)
         self.voice_request = False
         self.theme_timer = QTimer(self)
         self.theme_timer.timeout.connect(self.apply_theme)
@@ -1387,6 +1390,12 @@ class Assistant(QWidget):
             self.wave.setText("◈")
         else:
             self.wave.setText("✓")
+
+    def release_idle_voice(self):
+        if (not self.busy and not self.recording and not self.conversation
+                and not self.pending_transcription and not self.pending_audio):
+            if self.voice.release_idle():
+                print("Released idle speech models", flush=True)
 
     def expand(self):
         self.desktop_context.remember()

@@ -47,7 +47,7 @@ def outcome(result, error):
     for key in ('verified', 'success', 'already_satisfied', 'input_delivered', 'visible_change', 'observed'):
         if type(result.get(key)) is bool:
             info[key] = result[key]
-    for key, allowed in {'source': {'AT-SPI', 'OCR', 'Deixis'}, 'status': {'Playing', 'Paused', 'Stopped'}, 'observation': {'Image attached after tool results'}}.items():
+    for key, allowed in {'source': {'AT-SPI', 'OCR', 'Deixis', 'Qwen'}, 'status': {'Playing', 'Paused', 'Stopped'}, 'observation': {'Image attached after tool results'}}.items():
         if isinstance(result.get(key), str) and result[key] in allowed:
             info[key] = result[key]
     return info

@@ -5,6 +5,6 @@ PartOf=omarchy-dive.service
 [Service]
 Type=simple
 WorkingDirectory=@ROOT@
-ExecStart=@ROOT@/artifacts/llama/llama-b13547/llama-server -m @ROOT@/artifacts/deixis/Deixis-0.8B-Q4_K_M.gguf --mmproj @ROOT@/artifacts/deixis/mmproj-Deixis-0.8B-F16.gguf --host 127.0.0.1 --port 18284 -ngl 0 --no-mmproj-offload -t 6 -c 4096 -np 1 --alias deixis-0.8b --log-disable
+ExecStart=@ROOT@/artifacts/llama/llama-b13547/llama-server -m @ROOT@/artifacts/deixis/Deixis-0.8B-Q6_K.gguf --mmproj @ROOT@/artifacts/deixis/mmproj-Deixis-0.8B-F16.gguf --host 127.0.0.1 --port 18284 -ngl 0 --no-mmproj-offload -t 6 -c 4096 -np 1 --cache-ram 0 --alias deixis-0.8b --log-disable
 Restart=on-failure
 RestartSec=3

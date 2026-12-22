@@ -12,7 +12,7 @@ from PIL import Image, ImageChops, ImageStat
 from localdive.grounding.deixis import build_deixis_prompt
 from localdive.providers.openai_compat import vision_message
 
-from dive.desktop import Capture, active_capture
+from dive.desktop import Capture, active_capture, pixel_crop, run, cancellable
 from dive.local_http import run_cancellable
 
 
@@ -25,11 +25,27 @@ class Target:
     checked: bool | None = None
     expanded: bool | None = None
     role: str | None = None
+    bounds: tuple[int, int, int, int] | None = None
 
 
 class _WindowGeometry:
     def client_box(self, window):
         return window.box
+
+
+def physical_control(element, elements):
+    """Resolve a named stateful row to its unique physical child control."""
+    if element.role not in {"checkbox", "switch", "radio"} or element.checked is None:
+        return element
+    x, y, w, h = element.box
+    children = {c.box: c for c in elements if c.enabled and c.visible and not c.name
+                and c.checked is not None and min(c.box[2:]) > 0
+                and c.role in {"checkbox", "switch", "radio"}
+                and c.box != element.box and x <= c.box[0] and y <= c.box[1]
+                and c.box[0] + c.box[2] <= x + w and c.box[1] + c.box[3] <= y + h}
+    # Some Qt rows keep a stale checked flag while the physical child updates.
+    # The unique actual control supplies both hit geometry and checked state.
+    return next(iter(children.values())) if len(children) == 1 else element if not children else None
 
 
 def accessibility_target(shot, target):
@@ -57,39 +73,61 @@ def accessibility_target(shot, target):
                     and shot.origin[1] <= y < shot.origin[1] + shot.logical_size[1])
 
         interactive = [
-            e for e in snapshot.elements if e.enabled and e.visible and within(e)
-            and e.role != "text" and (e.role != "other" or e.checked is not None or e.expanded is not None)
+            e for e in snapshot.elements if e.enabled and e.visible
+            and min(e.box[2:]) > 0 and e.role != "text"
+            and (e.role != "other" or e.checked is not None or e.expanded is not None)
         ]
-        candidates = [e for e in interactive if e.name.casefold() == target.casefold()]
+        candidates = [e for e in interactive if e.name.casefold() == target.casefold()
+                      and (within(e) or e.role in {"checkbox", "switch", "radio"})]
+        if not candidates:
+            candidates = [e for e in interactive if within(e) and getattr(e, "description", "").casefold() == target.casefold()]
+        # A description often includes the control role or abbreviates a long
+        # accessibility label. Only use ordered, complete words for a unique
+        # stateful control; generic single-word guesses remain ambiguous.
+        if not candidates:
+            words = re.findall(r"\w+", target.casefold())
+            words = [word for word in words if word not in {"the", "switch", "checkbox", "toggle"}]
+            if len(words) >= 3:
+                pattern = r"\b" + r"\b.*\b".join(map(re.escape, words)) + r"\b"
+                candidates = [e for e in interactive if e.role in {"checkbox", "switch", "radio"}
+                              and e.checked is not None and re.search(pattern, e.name.casefold())]
         if not candidates and re.search(r"\b(hamburger|main menu|application menu|menu button|three.line|three horizontal line)\b", target, re.I):
             menu_names = {"more actions", "menu", "main menu", "application menu", "more options"}
-            candidates = [e for e in interactive if e.name.casefold() in menu_names]
+            candidates = [e for e in interactive if within(e) and (
+                e.name.casefold() in menu_names or (e.role == "button" and re.search(
+                    r"\b(?:open|show)\s+(?:the\s+)?(?:application|main)\s+menu\b", getattr(e, "description", ""), re.I)))]
+        # Some toolkits expose the same visible object through multiple tree
+        # paths. Identical name, geometry and state are one physical target.
+        candidates = list({(e.name, e.role, e.box, e.checked, e.expanded): e for e in candidates}.values())
         if len(candidates) != 1:
             return None
         e = candidates[0]
-        return Target(*e.center, "AT-SPI", e.name, e.checked, e.expanded, e.role)
+        control = physical_control(e, interactive)
+        if control is None or not within(control):
+            return None
+        return Target(*control.center, "AT-SPI", e.name, control.checked, e.expanded, e.role, control.box)
     except (ValueError, TypeError, KeyError, OSError):
         return None
     return None
 
 
-def ocr_target(shot, target):
+def run_ocr(image, *, tsv=False, cancelled=None, timeout=12):
+    data = io.BytesIO()
+    image.save(data, format="PNG")
+    args = ["tesseract", "stdin", "stdout", "-l", "eng", "--psm", "11"]
+    if tsv:
+        args.append("tsv")
+    with cancellable(cancelled):
+        return run(*args, input_data=data.getvalue(), timeout=timeout).decode(errors="replace")
+
+
+def ocr_target(shot, target, cancelled=None):
     # Tesseract reads small desktop fonts much better after modest scaling.
     # Retain the logical geometry so matched text still maps to desktop pixels.
     if max(shot.image.size) <= 1600:
         image = shot.image.resize((shot.image.width * 2, shot.image.height * 2), Image.Resampling.LANCZOS)
         shot = Capture(image, shot.origin, shot.logical_size, shot.window)
-    data = io.BytesIO()
-    shot.image.save(data, format="PNG")
-    result = subprocess.run(
-        ["tesseract", "stdin", "stdout", "-l", "eng", "--psm", "11", "tsv"],
-        input=data.getvalue(),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        check=True,
-        timeout=12,
-    )
-    rows = list(csv.DictReader(io.StringIO(result.stdout.decode()), delimiter="\t"))
+    rows = list(csv.DictReader(io.StringIO(run_ocr(shot.image, tsv=True, cancelled=cancelled)), delimiter="\t"))
     matches = []
     words = target.strip().casefold().split()
     if not words:
@@ -158,12 +196,15 @@ def locate(shot: Capture, target: str, *, use_ocr=True, cancelled=None):
             found = accessibility_target(shot, label)
             if found:
                 return found
-        for label in candidates:
-            if cancelled is not None and cancelled.is_set():
-                raise RuntimeError("Cancelled")
-            found = ocr_target(shot, label)
-            if found:
-                return found
+        # A text label beside an unlabeled switch is not necessarily a
+        # clickable surface. Let visual grounding locate the switch itself.
+        if not re.search(r"\b(switch|checkbox|toggle|radio button)\b", exact, re.I):
+            for label in candidates:
+                if cancelled is not None and cancelled.is_set():
+                    raise RuntimeError("Cancelled")
+                found = ocr_target(shot, label, cancelled)
+                if found:
+                    return found
     image = shot.image.copy()
     image.thumbnail((1280, 1280))
     async def ground():
@@ -202,7 +243,12 @@ def target_unchanged(before, after, point):
     if box[2] <= box[0] or box[3] <= box[1]:
         return False
     delta = ImageChops.difference(before.image.crop(box), after.image.crop(box))
-    return max(ImageStat.Stat(delta).mean) < 20
+    # A small switch may move only a few pixels in a much larger crop. The
+    # maximum per-pixel channel difference detects a concentrated change.
+    # Ignore tiny antialiasing fluctuations, but reject meaningful changes
+    # even when the average over the surrounding panel is low.
+    significant = delta.convert("L").point(lambda v: 255 if v >= 32 else 0)
+    return max(ImageStat.Stat(delta).mean) < 10 and significant.histogram()[255] < 24
 
 
 def sensitive_focused_field(w):
@@ -252,25 +298,26 @@ def inspect_accessibility(w):
         not bool(re.search(r"menu|action|option|preference|setting|style|theme|spectrum", e.name, re.I)),
         e.role == "text",
     ))
-    return {'window': w['address'], 'elements': [
-        {'role': e.role, 'name': e.name[:180], 'enabled': e.enabled,
-         'focused': e.focused, 'checked': e.checked, 'selected': e.selected,
-         'expanded': e.expanded, 'bounds': list(e.box)}
-        for e in visible[:100]], 'note': snapshot.note,
-        'visible_count': len(visible)}
+    elements = []
+    for e in visible[:100]:
+        control = physical_control(e, snapshot.elements)
+        elements.append({'role': e.role, 'name': e.name[:180], 'enabled': e.enabled,
+                         'focused': e.focused, 'checked': control.checked if control else None,
+                         'selected': e.selected, 'expanded': e.expanded,
+                         'bounds': list(control.box if control else e.box)})
+        description = getattr(e, "description", "")
+        if e.role != "text" and description:
+            elements[-1]['description'] = description[:180]
+    return {'window': w['address'], 'elements': elements, 'note': snapshot.note,
+            'visible_count': len(visible)}
 
 
 
-def read_ocr(shot):
-    data = io.BytesIO()
+def read_ocr(shot, cancelled=None):
     image = active_capture(shot).image
     if max(image.size) <= 1600:
         image = image.resize((image.width * 2, image.height * 2), Image.Resampling.LANCZOS)
-    image.save(data, format='PNG')
-    result = subprocess.run(['tesseract', 'stdin', 'stdout', '-l', 'eng', '--psm', '11'],
-                            input=data.getvalue(), stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, check=True, timeout=12)
-    return result.stdout.decode(errors='replace')[:5000]
+    return run_ocr(image, cancelled=cancelled)[:5000]
 
 
 def detail_capture(shot, point, radius=140):
@@ -280,9 +327,7 @@ def detail_capture(shot, point, radius=140):
     y = round((point.y - shot.origin[1]) * height / shot.logical_size[1])
     left, top = max(0, x-radius), max(0, y-radius)
     right, bottom = min(width, x+radius+1), min(height, y+radius+1)
-    origin = shot.to_desktop(left, top)
-    size = (round((right-left)*shot.logical_size[0]/width), round((bottom-top)*shot.logical_size[1]/height))
-    return Capture(shot.image.crop((left, top, right, bottom)), origin, size, shot.window)
+    return pixel_crop(shot, (left, top, right, bottom))
 
 
 def target_crop(shot, point, radius=100):
@@ -296,14 +341,9 @@ def target_crop(shot, point, radius=100):
     return image, (round((x-box[0])*1000/max(1,image.width)), round((y-box[1])*1000/max(1,image.height)))
 
 
-def nearby_ocr(shot, point, radius=100):
+def nearby_ocr(shot, point, radius=100, cancelled=None):
     image, _ = target_crop(shot, point, radius)
-    data = io.BytesIO()
-    image.save(data, format='PNG')
     try:
-        raw = subprocess.run(['tesseract', 'stdin', 'stdout', '-l', 'eng', '--psm', '11'],
-                             input=data.getvalue(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             check=True, timeout=5).stdout
-        return raw.decode(errors='replace')[:800]
+        return run_ocr(image, cancelled=cancelled, timeout=5)[:800]
     except (OSError, subprocess.SubprocessError):
         return ''

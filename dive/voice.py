@@ -61,6 +61,7 @@ class Voice:
         self.output = output
         self.recognizer = None
         self.speaker = None
+        self.player = None
         self.mic = None
         self.samples = []
         self.count = 0
@@ -69,8 +70,10 @@ class Voice:
         self.endpoint = None
         self.blocks = None
         self.first_audio = None
+        self.last_used = time.monotonic()
 
     def start_conversation(self, silence):
+        self.last_used = time.monotonic()
         path = model_path("vad-silero", cache=CACHE)
         if not path:
             raise RuntimeError("Silero VAD missing; run setup")
@@ -111,8 +114,10 @@ class Voice:
             self.close_mic()
         finally:
             self.endpoint = self.blocks = None
+            self.last_used = time.monotonic()
 
     def start(self):
+        self.last_used = time.monotonic()
         self.samples = []
         self.count = 0
         self.level = 0.0
@@ -152,7 +157,10 @@ class Voice:
         samples = np.pad(samples, (1600, 2400))
         if self.recognizer is None:
             self.recognizer = load_small(self.language)
-        return self.recognizer.transcribe(samples, 16000)
+        try:
+            return self.recognizer.transcribe(samples, 16000)
+        finally:
+            self.last_used = time.monotonic()
 
     def speak(self, sentences):
         self.first_audio = None
@@ -163,14 +171,34 @@ class Voice:
 
             if not model_path("tts-supertonic-3", cache=CACHE):
                 raise RuntimeError("Speech model missing; run setup")
+            self.player = AudioPlayer(resolve_device(self.output, kind="output"), on_play=on_play)
             self.speaker = load_tts(
                 "tts-supertonic-3",
                 cache=CACHE,
                 num_threads=4,
                 language=self.language,
-                player=AudioPlayer(resolve_device(self.output, kind="output"), on_play=on_play),
+                player=self.player,
             )
-        self.speaker.speak(sentences)
+        try:
+            self.speaker.speak(sentences)
+        finally:
+            self.last_used = time.monotonic()
+
+    def release_idle(self, idle_seconds=300):
+        """Called by the UI only when no voice or planner turn is active."""
+        if self.mic or time.monotonic() - self.last_used < idle_seconds:
+            return False
+        worker = getattr(self.speaker, "_worker", None)
+        if worker and worker.is_alive():
+            return False
+        had_models = any(model is not None for model in (self.recognizer, self.speaker, self.detector))
+        if self.player:
+            self.player.close()
+            self.player = None
+        if had_models:
+            self.recognizer = self.speaker = self.detector = None
+        self.samples = []
+        return had_models
 
     def stop(self):
         try:

@@ -43,14 +43,15 @@ def pause(seconds):
         raise RuntimeError("Cancelled")
 
 
-def run(*args, timeout=8):
+def run(*args, timeout=8, input_data=None):
     check_cancelled()
     if _action_cancelled.get() is None:
         return subprocess.run(
             args, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            timeout=timeout,
+            timeout=timeout, input=input_data,
         ).stdout
-    with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+    with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          stdin=subprocess.PIPE if input_data is not None else None) as process:
         deadline = time.monotonic() + timeout
         try:
             while True:
@@ -59,9 +60,10 @@ def run(*args, timeout=8):
                 if remaining <= 0:
                     raise subprocess.TimeoutExpired(args, timeout)
                 try:
-                    output, error = process.communicate(timeout=min(0.1, remaining))
+                    output, error = process.communicate(input=input_data, timeout=min(0.1, remaining))
                     break
                 except subprocess.TimeoutExpired:
+                    input_data = None  # communicate retains the unfinished input buffer
                     continue
         except BaseException:
             process.kill()
@@ -112,8 +114,13 @@ def capture(max_side=None, monitor_name=None):
     image = Image.open(io.BytesIO(run("grim", "-o", monitor["name"], "-"))).convert("RGB")
     if max_side:
         image.thumbnail((max_side, max_side))
-    if active and hypr("activewindow").get("address") != active.get("address"):
-        raise RuntimeError("Active window changed during capture; observe again")
+    current_monitor = next((m for m in hypr("monitors") if m["name"] == monitor["name"]), None)
+    if not current_monitor or monitor_geometry_fields(monitor) != monitor_geometry_fields(current_monitor):
+        raise RuntimeError("Monitor changed during capture; observe again")
+    if active:
+        current = hypr("activewindow")
+        if any(active.get(k) != current.get(k) for k in ("address", "at", "size", "workspace", "title")):
+            raise RuntimeError("Active window changed during capture; observe again")
     if active and active.get("class") == "omarchy-dive":
         active = None
     return Capture(image, (x, y), (width, height), active)
@@ -133,10 +140,7 @@ def active_capture(shot):
     bottom = min(ih, round((y + h - shot.origin[1]) * ih / lh))
     if right <= left or bottom <= top:
         raise ValueError("Window is outside the captured monitor")
-    origin = (shot.origin[0] + round(left * lw / iw),
-              shot.origin[1] + round(top * lh / ih))
-    size = (round((right-left) * lw / iw), round((bottom-top) * lh / ih))
-    return Capture(shot.image.crop((left, top, right, bottom)), origin, size, shot.window)
+    return pixel_crop(shot, (left, top, right, bottom))
 
 
 def region_capture(shot, left, top, right, bottom):
@@ -147,9 +151,20 @@ def region_capture(shot, left, top, right, bottom):
     l, t, r, b = left*width//1000, top*height//1000, right*width//1000, bottom*height//1000
     if r <= l or b <= t:
         raise ValueError("Region too small")
-    origin = shot.to_desktop(l, t)
-    size = (round((r-l)*shot.logical_size[0]/width), round((b-t)*shot.logical_size[1]/height))
-    return Capture(shot.image.crop((l,t,r,b)), origin, size, shot.window)
+    return pixel_crop(shot, (l, t, r, b))
+
+
+def pixel_crop(shot, box):
+    """Map both pixel edges independently, including fractional monitor scales."""
+    l, t, r, b = box
+    width, height = shot.image.size
+    lw, lh = shot.logical_size
+    left, top = round(l * lw / width), round(t * lh / height)
+    right, bottom = round(r * lw / width), round(b * lh / height)
+    if right <= left or bottom <= top:
+        raise ValueError("Region too small in logical coordinates")
+    return Capture(shot.image.crop(box), (shot.origin[0] + left, shot.origin[1] + top),
+                   (right - left, bottom - top), shot.window)
 
 
 def grounding_region(shot, left, top, right, bottom):
@@ -158,10 +173,13 @@ def grounding_region(shot, left, top, right, bottom):
         raise ValueError("Invalid normalized region")
     window = active_capture(shot)
     width, height = window.image.size
-    horizontal = max(0, round((min(200, width) * 1000 / width - (right-left)) / 2))
-    vertical = max(0, round((min(120, height) * 1000 / height - (bottom-top)) / 2))
-    return region_capture(window, max(0, left-horizontal), max(0, top-vertical),
-                          min(1000, right+horizontal), min(1000, bottom+vertical))
+    def padded(start, end, minimum):
+        length = max(end - start, minimum)
+        start = max(0, min(1000 - length, (start + end - length) // 2))
+        return start, start + length
+    left, right = padded(left, right, round(min(200, width) * 1000 / width))
+    top, bottom = padded(top, bottom, round(min(120, height) * 1000 / height))
+    return region_capture(window, left, top, right, bottom)
 
 
 def active_image(shot):

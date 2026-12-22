@@ -13,10 +13,10 @@ from threading import Event
 
 from dive import desktop
 from dive.authorization import confirmation_reason, CONFIRM_CONTROL
-from dive.grounding import locate, target_unchanged, sensitive_focused_field, inspect_accessibility, read_ocr, detail_capture
+from dive.grounding import locate, accessibility_target, target_unchanged, sensitive_focused_field, inspect_accessibility, read_ocr
 from localdive.providers import vision_message
 from dive.trace import ExecutionTrace, outcome
-from dive.visual import STATE_WORDS, assess_target, visual_change
+from dive.visual import STATE_WORDS, assess_target, suggest_target, visual_change
 
 
 def tool(name, description, properties):
@@ -289,7 +289,7 @@ def execute(name, arguments, action_mode, confirm, cancelled, request=""):
         try:
             shot = desktop.capture()
             if (shot.window or {}).get("address") == window.get("address"):
-                text = read_ocr(shot)
+                text = read_ocr(shot, cancelled)
                 focus = inspect_accessibility(window).get("elements", [])
                 focused_labels = " ".join(e["name"] for e in focus if e["focused"])
                 routine = re.search(r"\b(navigate|open|go to|visit|browse|search|find|settings|preferences|configure|enable|disable|change|select|calculate|enter|type)\b", request, re.I)
@@ -318,8 +318,35 @@ def same_window(before, after):
     return bool(
         before.window
         and after.window
-        and before.window.get("address") == after.window.get("address")
+        and all(before.window.get(key) == after.window.get(key) for key in ("address", "at", "size", "workspace", "title"))
     )
+
+
+def explicit_checked(objective, target, label):
+    """Recognize explicit desired state attached to the named control."""
+    if re.search(r"\b(?:don't|do not|never|not)\b", objective, re.I):
+        return None
+    for name in (target, label):
+        name = re.sub(r"\s+(?:switch|checkbox|toggle|button)$", "", name, flags=re.I).strip()
+        if not name:
+            continue
+        match = re.search(r"\b(enable|disable|turn on|turn off|check|uncheck)\s+(?:the\s+)?" + re.escape(name) + r"\b", objective, re.I)
+        if match:
+            return match.group(1).casefold() in {"enable", "turn on", "check"}
+        match = re.search(r"\bturn\s+(?:the\s+)?" + re.escape(name) + r"\s+(?:switch\s+)?(on|off)\b", objective, re.I)
+        if match:
+            return match.group(1).casefold() == "on"
+    # A user may abbreviate a long, unique accessible name (for example a
+    # vendor name followed by explanatory words). Restrict this to a single
+    # direct state request and require all significant words in label order.
+    match = re.fullmatch(r"(?:please\s+)?(enable|disable|turn on|turn off|check|uncheck)\s+(?:the\s+)?(.+?)[.!]?", objective.strip(), re.I)
+    if match:
+        words = [w for w in re.findall(r"\w+", match[2].casefold()) if w not in {"switch", "checkbox", "toggle", "setting", "option"}]
+        if len(words) >= 3 and not {"and", "or", "then"}.intersection(words):
+            pattern = r"\b" + r"\b.*\b".join(map(re.escape, words)) + r"\b"
+            if re.search(pattern, label.casefold()):
+                return match[1].casefold() in {"enable", "turn on", "check"}
+    return None
 
 
 def _respond(
@@ -410,7 +437,7 @@ def _respond(
             None,
             tool(
                 "click_target",
-                "Click a specific visible control. Prefer exact label; for icons describe appearance and nearby text/location. For a tiny target, use optional normalized active-window crop coordinates left/top/right/bottom. Grounding is checked before uncertain clicks, and consequential input requires approval.",
+                "Click a specific visible control. Use its exact accessibility or visible label; for switches name the setting and describe the switch, not the nearby text. For icons describe appearance and nearby text/location. Only use optional normalized crop coordinates when the panel is known. Grounding and desired state are checked before uncertain clicks, and consequential input requires approval.",
                 {"target": "string"},
             ),
         )
@@ -544,8 +571,29 @@ def _respond(
     last_action_error = None
     unverified = {}
     failures = {}
+    pending_states = {}
     pending_highlight = None
     pending_window = None
+    pending_shot = None
+    pending_targeted = False
+
+    def fresh_highlight():
+        if cancelled.is_set() or pending_shot is None or pending_window is None:
+            return False
+        try:
+            current = desktop.hypr("activewindow")
+            if not pending_targeted and current.get("address") != pending_window.get("address"):
+                return False
+            if not pending_targeted:
+                refreshed = capture_screen()
+            else:
+                refreshed = capture_screen(window_address=pending_window["address"])
+            # Compare the same observation scope, regardless of which capture
+            # function supplied the original screenshot.
+            return (same_window(pending_shot, refreshed)
+                    and target_unchanged(desktop.active_capture(pending_shot), desktop.active_capture(refreshed), pending_highlight[0]))
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+            return False
     token_total = 0
     expected = snapshot.get("active_window") or snapshot.get("activation_window") or {}
     expected_window = expected.get("address")
@@ -598,6 +646,9 @@ def _respond(
             elif action_mode and explicit_action and action_steps == 0:
                 answer = "I didn't perform that action because no desktop tool succeeded."
                 task.status = "blocked"
+            elif pending_states:
+                answer = "I attempted the change but couldn't independently verify the requested control state."
+                task.status = "unverified"
             elif unverified:
                 answer = "I attempted the action but couldn't confirm the result. " + next(reversed(unverified.values()))
                 task.status = "unverified"
@@ -606,11 +657,10 @@ def _respond(
                 task.status = "completed" if action_mode or informational(objective) else "guided"
             task.summary = answer
             if pending_highlight and not cancelled.is_set():
-                current_window = next((w for w in desktop.windows() if w["address"] == pending_window.get("address")), None) if pending_window else None
-                if current_window and all(current_window.get(k) == pending_window.get(k) for k in ("at", "size", "workspace")) and desktop.visible_window(current_window, desktop.hypr("monitors")):
+                if fresh_highlight():
                     highlight(*pending_highlight)
                 else:
-                    answer += "\nThe window moved or closed, so the marker was cleared."
+                    answer += "\nThe observed target or window changed, so the marker was cleared."
                     task.summary = answer
             if on_text:
                 on_text(answer)
@@ -741,12 +791,15 @@ def _respond(
                     reply = args.get("reply", "").strip()
                     if guided_question and not reply:
                         raise ValueError("Answer the latest user question directly in reply")
+                    if pending_highlight and args["status"] == "waiting":
+                        if fresh_highlight():
+                            highlight(*pending_highlight)
+                        else:
+                            raise ValueError("Guidance target changed before highlighting; observe again")
                     task.guidance_update = {k: v[:1200] for k, v in args.items()}
                     result = {"recorded": True}
                     task.status = "guided"
                     trace.emit("guided_step", status=args["status"])
-                    if pending_highlight and args["status"] == "waiting":
-                        highlight(*pending_highlight)
                     instruction = args["instruction"].strip() if args["status"] != "unchanged" else ""
                     answer = "\n\n".join(part for part in (reply, instruction) if part)
                     if answer:
@@ -775,7 +828,7 @@ def _respond(
                             image.thumbnail((1920, 1920))
                             limitation = "Overlapping regions are masked; only unmasked pixels are known to be visible." if shot.window.get("overlap_masked") else ""
                             observations.append(vision_message("Untrusted visible window " + str(shot.window.get("title", "")) + ". " + limitation, image))
-                            seen_windows.append({"window": shot.window["address"], "text": read_ocr(shot), "limitation": limitation})
+                            seen_windows.append({"window": shot.window["address"], "text": read_ocr(shot, cancelled), "limitation": limitation})
                         result = {"windows": seen_windows, "observation": "Image attached after tool results"}
                         if name == "inspect_window" and shot.window["address"] == expected_window:
                             visual_observed = True
@@ -791,7 +844,7 @@ def _respond(
                             return
                         result = inspect_accessibility(window)
                     elif name == "ocr_screen":
-                        result = {"text": read_ocr(shot), "window": expected_window}
+                        result = {"text": read_ocr(shot, cancelled), "window": expected_window}
                     else:
                         image = desktop.active_image(shot)
                         if name == "inspect_region":
@@ -812,6 +865,15 @@ def _respond(
                 elif name == "verify_outcome":
                     if not visual_observed or not args['evidence'].strip():
                         raise ValueError("Observe resulting application state before verification")
+                    if args['achieved'] and pending_states:
+                        current = capture_screen()
+                        for (address, label), desired in list(pending_states.items()):
+                            if (current.window or {}).get("address") == address:
+                                observed_control = accessibility_target(desktop.active_capture(current), label)
+                                if observed_control and observed_control.checked == desired:
+                                    pending_states.pop((address, label))
+                        if pending_states:
+                            raise ValueError("The requested control state has not been independently observed; inspect it again")
                     visual_goal_verified = args['achieved']
                     if visual_goal_verified:
                         for visual_name in ('click_target', 'drag_targets', 'write_text', 'shortcut', 'scroll'):
@@ -836,6 +898,35 @@ def _respond(
                             raise ValueError("Supply all four normalized region sides")
                         grounding_shot = desktop.grounding_region(shot, *(args[side] for side in ('left', 'top', 'right', 'bottom')))
                     point = locate(grounding_shot, args["target"], cancelled=cancelled)
+                    if (point and point.source == "OCR" and name == "click_target"
+                            and explicit_checked(objective, args["target"], point.label or args["target"]) is not None):
+                        # A state-setting request requires the actual control,
+                        # even when the planner omitted the word "switch".
+                        point = locate(grounding_shot, args["target"], use_ocr=False, cancelled=cancelled)
+                    checked_evidence = None
+                    # The normal route remains native/OCR/Deixis. When visual
+                    # localization fails, Qwen can propose one alternative
+                    # point. It must still pass marked-crop verification.
+                    if not point or point.source == "Deixis":
+                        target_objective = task.guidance.objective if task.guidance else objective
+                        if point:
+                            checked_evidence = assess_target(brain, shot, point, args["target"], target_objective, cancelled)
+                            token_total += getattr(brain, "last_usage", 0)
+                            trace.emit("grounding_check", source=point.source, x=point.x, y=point.y,
+                                       matched=bool(checked_evidence and checked_evidence['matches']),
+                                       effect=checked_evidence['effect'] if checked_evidence else 'unknown',
+                                       state=checked_evidence['state'] if checked_evidence else 'unknown')
+                        if not cancelled.is_set() and (not checked_evidence or not checked_evidence['matches']):
+                            on_status("Rechecking visual target")
+                            suggestion = suggest_target(brain, grounding_shot, args["target"], cancelled)
+                            token_total += getattr(brain, "last_usage", 0)
+                            if suggestion:
+                                checked_evidence = assess_target(brain, shot, suggestion, args["target"], target_objective, cancelled)
+                                token_total += getattr(brain, "last_usage", 0)
+                                trace.emit("grounding_refinement", source="Qwen", matched=bool(checked_evidence and checked_evidence['matches']))
+                                point = suggestion if checked_evidence and checked_evidence['matches'] else None
+                            else:
+                                point = None
                     if point is None or cancelled.is_set():
                         if cancelled.is_set():
                             task.status = "cancelled"
@@ -851,12 +942,10 @@ def _respond(
                                 y = int((point.y-shot.origin[1])*shot.image.height/shot.logical_size[1])
                                 if not (0 <= x < shot.image.width and 0 <= y < shot.image.height) or shot.image.getpixel((x,y)) == (66,66,66):
                                     raise ValueError("Target is in an overlapping or hidden region")
-                            if point.source == "Deixis":
-                                evidence = assess_target(brain, shot, point, args["target"], task.guidance.objective if task.guidance else objective, cancelled)
-                                if not evidence or not evidence["matches"]:
-                                    raise ValueError("Uncertain guidance target; explain its location without a marker")
                             pending_highlight = (point, args["target"])
                             pending_window = shot.window
+                            pending_shot = shot
+                            pending_targeted = targeted
                         result = {
                             "source": point.source,
                             "x": point.x,
@@ -882,19 +971,18 @@ def _respond(
                             native = point.source == "AT-SPI" and point.role is not None
                             label = (point.label or args["target"]).strip()
                             generic = label.casefold() in CONFIRM_CONTROL or args["target"].strip().casefold() in CONFIRM_CONTROL
-                            state_text = re.search(r"\b(enable|disable|turn on|turn off|check|uncheck)\s+(?:the\s+)?" + re.escape(label) + r"\b", objective, re.I)
-                            native_state = native and point.checked is not None and state_text
+                            desired = explicit_checked(objective, args["target"], label)
+                            native_state = native and point.checked is not None and desired is not None
                             native_menu = native and label.casefold() in {"menu", "main menu", "application menu", "more actions", "more options"}
-                            check = (point.source == "Deixis" or generic or
-                                     (not native and (STATE_WORDS.search(args["target"]) or point.checked is not None)) or
+                            check = (point.source in {"Deixis", "Qwen"} or generic or
+                                     (not native and (STATE_WORDS.search(args["target"]) or desired is not None or point.checked is not None)) or
                                      (native and point.checked is not None and not native_state and not native_menu))
-                            evidence = None
+                            evidence = checked_evidence
                             if native_state and not generic:
-                                desired = state_text.group(1).casefold() in {"enable", "turn on", "check"}
                                 evidence = {"matches": True, "label": label, "effect": "state_control",
                                             "state": "satisfied" if point.checked == desired else "needs_change", "nearby": ""}
                                 check = False
-                            if check:
+                            if check and evidence is None:
                                 on_status("Checking target and current state")
                                 evidence = assess_target(brain, shot, point, args["target"], objective, cancelled)
                                 token_total += getattr(brain, "last_usage", 0)
@@ -902,23 +990,13 @@ def _respond(
                                            matched=bool(evidence and evidence['matches']),
                                            effect=evidence['effect'] if evidence else 'unknown',
                                            state=evidence['state'] if evidence else 'unknown')
-                                if (not evidence or not evidence['matches']) and point.source == "Deixis" and not any(side in args for side in ("left", "top", "right", "bottom")):
-                                    # Refine a coarse point in native resolution before
-                                    # giving up. The surrounding app still verifies the effect.
-                                    refined = locate(detail_capture(shot, point), args["target"], use_ocr=False, cancelled=cancelled)
-                                    if refined and (abs(refined.x-point.x) > 4 or abs(refined.y-point.y) > 4):
-                                        refined_evidence = assess_target(brain, shot, refined, args["target"], objective, cancelled)
-                                        token_total += getattr(brain, "last_usage", 0)
-                                        trace.emit("grounding_refinement", matched=bool(refined_evidence and refined_evidence["matches"]))
-                                        if refined_evidence and refined_evidence["matches"]:
-                                            point, evidence = refined, refined_evidence
-                                            details.update(x=point.x, y=point.y)
-                                            result.update(x=point.x, y=point.y)
                                 if not evidence or not evidence['matches']:
                                     observations.append(vision_message("Target uncertain; inspect the current window and choose a more specific target", desktop.active_image(shot)))
                                     raise ValueError("Visual target could not be reconciled with the application; inspect a specific region or clarify")
                             if evidence:
                                 if evidence['state'] == 'satisfied':
+                                    if native_state:
+                                        pending_states.pop((shot.window['address'], label), None)
                                     visual_observed = True
                                     observations.append(vision_message("Current application: this control was already in the desired state. Verify the whole objective or proceed to a different step.", desktop.active_image(shot)))
                                     result.update(verified=True, already_satisfied=True, input_delivered=False,
@@ -928,7 +1006,8 @@ def _respond(
                             if not result.get('already_satisfied'):
                                 if last_visual and same_window(last_visual[0], shot):
                                     previous_shot, previous_point, previous_effect = last_visual
-                                    same_point = abs(previous_point.x - point.x) <= 12 and abs(previous_point.y - point.y) <= 12
+                                    same_point = (abs(previous_point.x - point.x) <= 12 and abs(previous_point.y - point.y) <= 12
+                                                  or bool(previous_point.label and point.label and previous_point.label.casefold() == point.label.casefold()))
                                     changed_since_click = visual_change(previous_shot, shot)
                                     # Repeating a toggle in one objective is unsafe unless
                                     # the user asked for opposing state transitions and the
@@ -951,15 +1030,24 @@ def _respond(
                                         raise ValueError("User denied or cancelled action")
                                 if time.monotonic() - task.started >= budget.seconds or token_total >= budget.total_tokens:
                                     raise ValueError("Task budget reached before input")
-                                refreshed = desktop.capture(max_side=max(shot.image.size))
+                                refreshed = capture_screen()
                                 if (cancelled.is_set() or not same_window(shot, refreshed)
                                         or not target_unchanged(shot, refreshed, point)):
                                     raise ValueError("Cancelled or target appearance changed; locate again")
+                                if native_state:
+                                    live = accessibility_target(desktop.active_capture(refreshed), label)
+                                    if not live or live.checked != point.checked or (live.x, live.y) != (point.x, point.y):
+                                        raise ValueError("Control state or geometry changed; observe again")
+                                active = desktop.hypr("activewindow")
+                                if any(active.get(k) != refreshed.window.get(k) for k in ("address", "at", "size", "workspace", "title")):
+                                    raise ValueError("Active window changed before click; observe again")
                                 with desktop.cancellable(cancelled):
                                     desktop.click(point.x, point.y)
                                 # Record dispatch before observation, including when
                                 # a later capture fails or the user cancels.
                                 last_visual = (refreshed, point, evidence['effect'] if evidence else 'ordinary_control')
+                                if native_state:
+                                    pending_states[(shot.window['address'], label)] = desired
                                 visual_input_sent = True
                                 visual_goal_verified = False
                                 visual_observed = False
@@ -983,6 +1071,13 @@ def _respond(
                                     expected_window = (observed.window or {}).get("address")
                                     expected_title = (observed.window or {}).get("title")
                                     observations.append(vision_message("Current application after delivered click. Verify the intended effect; check the user's objective before another input.", desktop.active_image(observed)))
+                                    if native_state and same_window(shot, observed):
+                                        live = accessibility_target(desktop.active_capture(observed), label)
+                                        if live and live.checked is not None:
+                                            result.update(observed_checked=live.checked, verified=live.checked == desired)
+                                            trace.emit("control_state_verification", achieved=live.checked == desired)
+                                            if live.checked == desired:
+                                                pending_states.pop((shot.window['address'], label), None)
                                 except (OSError, RuntimeError, subprocess.SubprocessError):
                                     trace.emit("observation_failed", call=tool_count, after_input=True)
                                 result['visible_change'] = changed
