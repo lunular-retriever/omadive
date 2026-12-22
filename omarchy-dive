@@ -6,7 +6,7 @@ case "${1:-toggle}" in
   uninstall) exec "$root/.venv/bin/python" "$root/packaging/install.py" "$1" ;;
   start) systemctl --user start omarchy-dive.service ;;
   stop) systemctl --user stop omarchy-dive.service omarchy-dive-grounding.service ;;
-  toggle|cancel|show|ptt-start|ptt-stop|conversation-toggle|conversation-mute)
+  toggle|cancel|pause|resume|takeover|show|ptt-start|ptt-stop|conversation-toggle|conversation-mute)
     command=${1:-toggle}
     if [[ $command != cancel && $command != ptt-stop ]]; then systemctl --user start omarchy-dive.service; fi
     "$root/.venv/bin/python" - "$command" <<'PY'
@@ -32,5 +32,5 @@ PY
   trace) PYTHONPATH="$root" exec "$root/.venv/bin/python" -m dive.trace ;;
   doctor) shift; PYTHONPATH="$root/upstream/src:$root" "$root/.venv/bin/python" -m dive.doctor "$@" ;;
   text) shift; cd "$root"; PYTHONPATH="$root/upstream/src" exec .venv/bin/python -m dive "$@" ;;
-  *) echo 'Usage: omarchy-dive {setup|start|stop|toggle|show|cancel|conversation-toggle|conversation-mute|status|doctor|trace|memory|text|uninstall}'; exit 2 ;;
+  *) echo 'Usage: omarchy-dive {setup|start|stop|toggle|show|cancel|pause|resume|takeover|conversation-toggle|conversation-mute|status|doctor|trace|memory|text|uninstall}'; exit 2 ;;
 esac

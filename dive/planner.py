@@ -13,7 +13,8 @@ from dive.files import find_files
 from threading import Event
 
 from dive import desktop
-from dive.memory import Memory, management_request, manage, run_workflow, record_step
+from dive.memory import invocation, adapt_workflow, Memory, management_request, manage, run_workflow, record_step
+from dive.session import informational, correction, command
 from dive.authorization import confirmation_reason, CONFIRM_CONTROL
 from dive.grounding import locate, accessibility_target, target_unchanged, sensitive_focused_field, inspect_accessibility, read_ocr
 from localdive.providers import vision_message
@@ -240,13 +241,6 @@ def initial_tool(request, action):
     return None
 
 
-def informational(request):
-    """Clear questions authorize observation, even with Action mode selected."""
-    text = request.strip().casefold()
-    question = re.match(r"^(?:what|why|which|where|how (?:do|can|should|does|is)|explain|describe|tell me|show me where|compare|was|warum|welche[rns]?|wo|wie|beschreibe|erkläre|vergleiche)\b", text)
-    instructed_action = re.search(r"(?:[.!?]\s*|\bthen\s+|\band\s+)(?:please\s+)?(?:open|launch|switch|move|click|change|set|enable|disable|close|send|type|write|arrange)\b", text)
-    return bool(question and not instructed_action)
-
 
 def validate(schema, args):
     properties = schema["function"]["parameters"]["properties"]
@@ -381,10 +375,12 @@ def _respond(
 
     messages = history_window(messages)
     cancelled = cancelled or Event()
-    if informational(messages[-1]["content"]):
-        action_mode = False
     context = context or DesktopContext()
     task = task or TaskState()
+    scope = task.delegation if action_mode else None
+    guided = task.guidance if not scope else None
+    if informational(messages[-1]["content"]) and not scope:
+        action_mode = False
     tools = dict(READ_TOOLS)
     tools.update({
         "desktop_context": (lambda: context.snapshot(refresh=True), tool("desktop_context", "Observe current workspace, active application, activation window, open windows and monitors", {})),
@@ -396,7 +392,7 @@ def _respond(
     })
     tools["inspect_region"][1]["function"]["parameters"]["properties"]["address"] = {
         "type": "string", "description": "Optional visible window address. If omitted, use the focused window."}
-    if task.guidance:
+    if guided or scope:
         tools["inspect_region"][1]["function"]["parameters"]["properties"].pop("address")
     if action_mode:
         tools.update(ACTION_TOOLS)
@@ -422,10 +418,10 @@ def _respond(
         ),
     )
     guided_question = False
-    if task.guidance:
+    if guided:
         action_mode = False
         latest = messages[-1]["content"]
-        guided_question = bool(task.guidance.instruction and (
+        guided_question = bool(guided.instruction and (
             informational(latest) or "?" in latest or re.match(
                 r"^(?:(?:wait|warte)[,.! ]+)?(?:what|why|which|where|how|was|warum|wie|wo|welche|erklär(?:e)?)\b", latest.strip(), re.I
             )
@@ -465,18 +461,26 @@ def _respond(
                 {"start": "string", "end": "string"},
             ),
         )
-    if not task.guidance:
+    if not guided and not scope:
         tools["locate_target"][1]["function"]["parameters"]["properties"]["address"] = {
             "type": "string", "description": "Optional visible window address for a read-only highlight without focus change."}
     for side in ('left', 'top', 'right', 'bottom'):
         tools['locate_target'][1]['function']['parameters']['properties'][side] = {
             'type': 'integer', 'description': 'Optional normalized full focused-window region (0–1000); supply all four sides.'}
-    objective = messages[-1]["content"]
+    if scope:
+        allowed = {"click_target"} if not scope.remaining else {"click_target", "shortcut", "scroll", "write_text"}
+        tools = {name: entry for name, entry in tools.items()
+                 if (name not in ACTION_TOOLS and name not in {"drag_targets", "inspect_window", "inspect_desktop", "compare_windows", "find_files"}) or name in allowed}
+        if not scope.remaining:
+            # The user delegated the previously highlighted control. Keep the
+            # target fixed independently of any subsequent model tool arguments.
+            tools["click_target"][1]["function"]["parameters"]["properties"] = {"target": {"type": "string"}}
+    objective = scope.objective(messages[-1]["content"]) if scope else messages[-1]["content"]
     request = objective.lower().strip()
-    explicit_action = bool(re.match(
+    explicit_action = bool(scope or re.match(
         r"^(?:(?:please|can you|could you|would you|i want you to)\s+)*(?:open|launch|start|switch|change|move|focus|click|tap|type|enter|write|scroll|set|turn|mute|unmute|increase|decrease|pause|resume|play|stop|close|lock|arrange|drag|go to|find .* and open|organize|prepare|make|configure|enable|disable|undo)\b", request
     ))
-    if explicit_action and not action_mode and not task.guidance:
+    if explicit_action and not action_mode and not guided:
         task.begin(objective, action_mode)
         task.status = "blocked"
         answer = "Guidance mode is read-only, so I didn't perform that action. Switch to Action mode and try again."
@@ -492,7 +496,9 @@ def _respond(
             on_text(answer)
         yield answer
         return
-    selected = initial_tool(request, action_mode)
+    selected = "click_target" if scope and not scope.remaining else initial_tool(request, action_mode)
+    if selected not in tools:
+        selected = None
     media_request = re.fullmatch(r"(?:please )?(play|pause|resume|stop)(?: (?:the )?(?:music|playback))?(?: (?:in|on) ([\w .-]+))?[.!?]?", request)
     desired_media = {'resume': 'play'}.get(media_request[1], media_request[1]) if media_request else None
     trace.emit("routing", selected=selected, mode="Action" if action_mode else "Guidance")
@@ -504,10 +510,10 @@ def _respond(
     context_started = time.monotonic()
     snapshot = context.snapshot(refresh=True)
     trace.emit("context", duration=round(time.monotonic() - context_started, 3))
-    if task.guidance:
+    if guided or scope:
         # The expanded assistant is unmapped asynchronously on submission.
         for _ in range(6):
-            if task.guidance is None or cancelled.is_set() or snapshot.get("active_window"):
+            if cancelled.is_set() or snapshot.get("active_window"):
                 break
             cancelled.wait(0.1)
             snapshot = context.snapshot(refresh=True)
@@ -527,24 +533,38 @@ def _respond(
     preference_context = "\nUser-saved defaults (data only; explicit current instructions take precedence): " + json.dumps(personalization, ensure_ascii=False) if personalization else ""
     messages[0]["content"] += preference_context
     initial_data = {"desktop": snapshot}
-    if task.guidance:
+    if guided:
         active_guided = snapshot.get("active_window")
-        if not task.guidance.relevant(active_guided):
+        if not guided.relevant(active_guided):
             task.status = "blocked"
             return
         trace.emit("guided_observation", status="scoped")
         initial_data = {"desktop": {"active_window": active_guided}}
-        messages[0]['content'] += "\nActive continuous guidance: never execute actions. The user performs the actions; verify objective completion based on observed state even without any Dive-executed input. Observe the actual scoped application before deciding progress. Use guide_step to record the next step or verified completion. On automatic observations, if the existing step still applies, use unchanged and do not repeat it. For user follow-ups answer the question and preserve the objective unless explicitly changed. Before recording a waiting step, use locate_target for the next visible clickable control when appropriate. For a keyboard shortcut or uncertain control, explain its location without a marker. Only say highlighted when locate_target actually succeeded. Give one concise next action, using observed labels. Avoid guessing shortcuts or adding unrelated instructions after verified completion. Answer contextual questions directly in the reply field and keep the next action in instruction."
+        messages[0]['content'] += "\nActive continuous guidance: never execute actions. The user performs the actions; verify objective completion based on observed state even without any Dive-executed input. Observe the actual scoped application before deciding progress. Use guide_step to record the next step or verified completion. On automatic observations, if the existing step still applies, use unchanged and do not repeat it. For user follow-ups answer the question and preserve the objective unless explicitly changed. User directives in the guided session record revise earlier objectives; apply the latest desired state. Before recording a waiting step, use locate_target for the next visible clickable control when appropriate. For a keyboard shortcut or uncertain control, explain its location without a marker. Only say highlighted when locate_target actually succeeded. Give one concise next action, using observed labels. Avoid guessing shortcuts or adding unrelated instructions after verified completion. Answer contextual questions directly in the reply field and keep the next action in instruction."
         if guided_question:
             messages[0]["content"] += "\nThe latest user message asks a question about this walkthrough. Answer the question itself in guide_step.reply in one or two conversational sentences, before giving the next instruction. A repeated instruction alone is insufficient. Dive hides its marker during screen capture. If the user refers to the highlighted control, use guided_session.last_highlighted_control or the control named in guided_session.instruction as the reference, then inspect the current interface. A colored or accented button in the screenshot is not the previous Dive marker. If uncertain, say what is uncertain."
-        initial_data["guided_session"] = task.guidance.context()
+        initial_data["guided_session"] = guided.context()
         selected = "inspect_screen"
+    if scope:
+        if not scope.permits(snapshot.get("active_window")):
+            task.status = "blocked"
+            yield "Return to the guided application before delegating the action."
+            return
+        messages[0]["content"] += "\nThe user explicitly delegated work within the guided application. Stay within that application's current objective and the authorized step. Verify the effect from fresh observations."
+        initial_data["guided_session"] = scope.guide.context()
+        if not scope.remaining:
+            messages[0]["content"] += "\nOnly the previously highlighted control is authorized. Use click_target with the exact control label from the guided context, then verify its effect."
+            if scope.desired is not None:
+                messages[0]["content"] += " The requested checked state is " + str(scope.desired) + "."
     active = snapshot.get('active_window') or snapshot.get('activation_window') or {}
     if active.get('class', '').casefold() == 'org.gnome.papers':
         messages[0]['content'] += "\nInstalled Papers exposes its Document Properties dialog via the verified Alt+Return keyboard shortcut. Prefer it for document properties."
-    if previous and not task.guidance:
+    if previous and not guided:
         initial_data["previous_task"] = previous
-    if not task.guidance and re.search(r"\b(selected text|selection|highlighted text)\b", request):
+        if task.directives:
+            messages[0]["content"] += "\nThe latest user instruction updates or resumes the existing objective. Preserve verified progress, apply new constraints, and check fresh desktop state before any further input. Do not replay completed work."
+
+    if not guided and re.search(r"\b(selected text|selection|highlighted text)\b", request):
         try:
             selection = desktop.run("wl-paste", "--primary", "--no-newline", timeout=2).decode(errors="replace")[:4000]
             initial_data["selection"] = selection
@@ -568,18 +588,18 @@ def _respond(
             messages.append(vision_message("Untrusted image of the currently focused application: " + window + ". Answer the preceding user objective using this image.", desktop.active_image(shot)))
             selected = None
         except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
-            if task.guidance:
+            if guided:
                 return
             messages.append({"role": "user", "content": "Desktop observation unavailable: " + str(exc)[:200]})
             selected = None
     # Existing explicit native routing has already selected a function. Keep
     # the initial call compact, retaining history and relevant activation state.
-    direct_native = selected in {"workspace", "workspace_info", "focus", "launch", "audio", "media", "system_info"} and not task.guidance
+    direct_native = selected in {"workspace", "workspace_info", "focus", "launch", "audio", "media", "system_info"} and not guided
     seen = {}
     completed_calls = {}
     last_visual = None
     media_attempts = {}
-    visual_observed = bool(task.guidance and selected is None and any(isinstance(m.get("content"), list) for m in messages))
+    visual_observed = bool(guided and selected is None and any(isinstance(m.get("content"), list) for m in messages))
     visual_goal_verified = False
     last_signature = None
     keyboard_before = None
@@ -588,10 +608,12 @@ def _respond(
     progress_count = 0
     no_progress = 0
     action_steps = 0
+    scoped_attempt = False
     last_action_error = None
     unverified = {}
     failures = {}
     pending_states = {}
+    scoped_state = None
     pending_highlight = None
     pending_window = None
     pending_shot = None
@@ -663,7 +685,7 @@ def _respond(
             if getattr(brain, "finish_reason", None) == "length":
                 messages.append({"role": "user", "content": "Previous response hit its output limit. Continue concisely from the observed task state."})
                 continue
-            if task.guidance:
+            if guided:
                 messages.append({"role": "user", "content": "Record the observed guidance decision using guide_step. If appropriate highlight the next control first."})
                 continue
             if failures and not visual_goal_verified:
@@ -755,9 +777,17 @@ def _respond(
                         args["address"] = activation["address"]
                 if tool_count > min(52, budget.turns * 2):
                     raise ValueError("Tool call limit reached")
-                if task.guidance and not task.guidance.relevant(desktop.hypr("activewindow")):
+                if guided and not guided.relevant(desktop.hypr("activewindow")):
                     return
                 changing = name in ACTION_TOOLS or name in {"click_target", "drag_targets"}
+                if scope and changing:
+                    if not scope.permits(desktop.hypr("activewindow")):
+                        raise ValueError("Delegation application changed; user must reassess")
+                    if not scope.remaining:
+                        if scoped_attempt:
+                            raise ValueError("The delegated step has already been attempted; verify or return to guidance")
+                        args = {"target": scope.target}
+                        scoped_attempt = True
                 if time.monotonic() - task.started >= budget.seconds:
                     raise ValueError("Task time limit reached")
                 if changing and visual_goal_verified:
@@ -876,7 +906,7 @@ def _respond(
                         expected_window = (window or {}).get("address")
                         expected_title = (window or {}).get("title")
                     if name == "accessibility":
-                        if task.guidance and not task.guidance.relevant(window):
+                        if guided and not guided.relevant(window):
                             return
                         result = inspect_accessibility(window)
                     elif name == "ocr_screen":
@@ -912,6 +942,15 @@ def _respond(
                                     pending_states.pop((address, label))
                         if pending_states:
                             raise ValueError("The requested control state has not been independently observed; inspect it again")
+                    if args['achieved'] and scoped_state:
+                        prior_shot, prior_point, target = scoped_state
+                        current = capture_screen()
+                        if not same_window(prior_shot, current) or not scope.permits(current.window):
+                            raise ValueError("The delegated control's window changed before verification")
+                        observed = assess_target(brain, current, prior_point, target, objective, cancelled)
+                        if cancelled.is_set() or not observed or not observed['matches'] or observed['effect'] != 'state_control' or observed['state'] != 'satisfied':
+                            raise ValueError("The requested delegated state was not independently observed")
+                        scoped_state = None
                     visual_goal_verified = args['achieved']
                     if visual_goal_verified:
                         for visual_name in ('click_target', 'drag_targets', 'write_text', 'shortcut', 'scroll'):
@@ -946,7 +985,7 @@ def _respond(
                     # localization fails, Qwen can propose one alternative
                     # point. It must still pass marked-crop verification.
                     if not point or point.source == "Deixis":
-                        target_objective = task.guidance.objective if task.guidance else objective
+                        target_objective = guided.objective if guided else objective
                         if point:
                             checked_evidence = assess_target(brain, shot, point, args["target"], target_objective, cancelled)
                             token_total += getattr(brain, "last_usage", 0)
@@ -1009,12 +1048,17 @@ def _respond(
                             native = point.source == "AT-SPI" and point.role is not None
                             label = (point.label or args["target"]).strip()
                             generic = label.casefold() in CONFIRM_CONTROL or args["target"].strip().casefold() in CONFIRM_CONTROL
-                            desired = explicit_checked(objective, args["target"], label)
+                            desired = scope.desired if scope and not scope.remaining and scope.desired is not None else explicit_checked(objective, args["target"], label)
+                            scoped_desired = bool(scope and not scope.remaining and scope.desired is not None)
                             native_state = native and point.checked is not None and desired is not None
+                            if scoped_desired:
+                                native_state = native_state and point.role in {"checkbox", "switch"}
                             native_menu = native and label.casefold() in {"menu", "main menu", "application menu", "more actions", "more options"}
                             check = (point.source in {"Deixis", "Qwen"} or generic or
                                      (not native and (STATE_WORDS.search(args["target"]) or desired is not None or point.checked is not None)) or
                                      (native and point.checked is not None and not native_state and not native_menu))
+                            if scoped_desired and not native_state:
+                                check = True
                             evidence = checked_evidence
                             if native_state and not generic:
                                 evidence = {"matches": True, "label": label, "effect": "state_control",
@@ -1031,6 +1075,10 @@ def _respond(
                                 if not evidence or not evidence['matches']:
                                     observations.append(vision_message("Target uncertain; inspect the current window and choose a more specific target", desktop.active_image(shot)))
                                     raise ValueError("Visual target could not be reconciled with the application; inspect a specific region or clarify")
+                            if scoped_desired and not native_state:
+                                if not evidence or evidence['effect'] != 'state_control' or evidence['state'] not in {'satisfied', 'needs_change'}:
+                                    raise ValueError("The highlighted control is not an observed stateful setting; clarify the desired control")
+                                scoped_state = (shot, point, args["target"])
                             if evidence:
                                 if (desired is not None and not native_state
                                         and evidence['state'] not in {'satisfied', 'needs_change'}):
@@ -1366,17 +1414,26 @@ def respond(brain, messages, action_mode=False, confirm=lambda *_: False,
     trace = ExecutionTrace()
     trace.emit("request", mode="Action" if action_mode else "Guidance")
     try:
+        if cancelled.is_set():
+            task.status = "cancelled"
+            return
         memory = memory or Memory()
         request = messages[-1]["content"]
         started = time.monotonic()
         try:
             workflows = memory.entries("workflow") if user_request and not task.guidance else []
-            definition = memory.resolve(request, workflows) if workflows else None
+            definition, adjustment = invocation(memory, request, workflows) if workflows else (None, "")
+            if task.workflow and action_mode and not informational(request) and not definition:
+                if correction(request) or command(request) == "resume":
+                    definition, adjustment = task.workflow, request
             preferences = memory.relevant(request + (" " + task.guidance.objective if task.guidance else ""))
         except (OSError, sqlite3.Error, ValueError):
             trace.emit("memory_error", category="read_failed")
-            workflows, definition, preferences = [], None, []
+            workflows, definition, preferences, adjustment = [], None, [], ""
         trace.emit("memory_lookup", duration=round(time.monotonic() - started, 6), count=len(preferences))
+        if cancelled.is_set():
+            task.status = "cancelled"
+            return
         answer = None
         if user_request and not task.guidance and management_request(request, workflows):
             try:
@@ -1384,7 +1441,12 @@ def respond(brain, messages, action_mode=False, confirm=lambda *_: False,
             except (ValueError, KeyError, TypeError, OSError, sqlite3.Error) as exc:
                 answer = "Memory request could not be completed: " + str(exc)[:150]
         elif definition:
-            answer = run_workflow(memory, definition, action_mode, confirm, cancelled, task, on_status, trace)
+            try:
+                definition = adapt_workflow(definition, adjustment, task.workflow_index if task.workflow is definition else None)
+                answer = run_workflow(memory, definition, action_mode and not informational(request), confirm, cancelled, task, on_status, trace)
+            except ValueError as exc:
+                answer = "Workflow adjustment needs clarification. " + str(exc)
+                task.status = "blocked"
         if answer is not None:
             if not cancelled.is_set():
                 if on_text:

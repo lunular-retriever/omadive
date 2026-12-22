@@ -127,6 +127,68 @@ class Memory:
         return next((w for w in (self.entries('workflow') if workflows is None else workflows) if w['name'].casefold() == text or re.sub(r'^(?:run|execute|start|prepare|activate|open|set up)\s+(?:my\s+|the\s+)?', '', w['name'].casefold()) == text), None)
 
 
+def invocation(store, request, workflows):
+    """Resolve the named workflow and a bounded, one-time adjustment."""
+    direct = store.resolve(re.sub(r"\s+(?:today|this time)[.!?]?$", "", request, flags=re.I), workflows)
+    if direct:
+        return direct, ''
+    parts = re.split(r',\s*(?:but\s+)?|\s+but\s+', request, maxsplit=1, flags=re.I)
+    if len(parts) == 2:
+        definition = store.resolve(parts[0], workflows)
+        if definition:
+            return definition, parts[1]
+    return None, ''
+
+
+def adapt_workflow(definition, adjustment, current_step=None):
+    """Return a validated ephemeral copy. Unrecognized adjustments fail closed."""
+    from copy import deepcopy
+    revised = deepcopy(definition)
+    text = re.sub(r'^(?:actually[, ]+|please\s+|but\s+)+', '', adjustment.strip(), flags=re.I)
+    text = re.sub(r'\s+(?:today|this time)[.!?]?$', '', text, flags=re.I).rstrip('.!?')
+    if not text or re.fullmatch(r'continue(?: (?:the )?(?:setup|workflow|task|from here))?|resume(?: the task)?', text, re.I):
+        return revised
+    skip = re.fullmatch(r'skip (?:that|this|the current) step|skip step (\d+)', text, re.I)
+    if skip:
+        index = int(skip[1])-1 if skip[1] else current_step
+        if index is None or not 0 <= index < len(revised['steps']):
+            raise ValueError('Specify which workflow step to skip')
+        revised['steps'].pop(index)
+        return workflow(revised)
+    match = re.fullmatch(r'(?:use|switch to|move to) workspace (\d+)(?: instead(?: of workspace (\d+))?)?', text, re.I)
+    if match:
+        old = int(match[2]) if match[2] else None
+        if old is None:
+            workspaces = {step.get('workspace') for step in revised['steps'] if step.get('workspace') is not None}
+            if len(workspaces) != 1:
+                raise ValueError('Specify which original workspace to replace')
+            old = workspaces.pop()
+        targets = [step for step in revised['steps'] if step.get('workspace') == old]
+        if not targets:
+            raise ValueError('No workflow step uses that workspace')
+        for step in targets:
+            step['workspace'] = int(match[1])
+    else:
+        omit = re.fullmatch(r"(?:omit|skip|don['’]t open|do not open|leave out) (?:the )?(.+)", text, re.I)
+        replace = re.fullmatch(r'use (.+) instead(?: of (.+))?', text, re.I)
+        if not omit and not replace:
+            raise ValueError('Specify a workspace replacement, application replacement, or step to omit')
+        target = (omit[1] if omit else replace[2] or 'browser').casefold()
+        def matches(step):
+            value = step.get('application', step.get('location', '')).casefold()
+            return value == target or (target == 'browser' and value in {'preferred browser', 'preference:browser', 'firefox', 'zen', 'chromium', 'brave', 'chrome'})
+        found = [step for step in revised['steps'] if matches(step)]
+        if len(found) != 1:
+            raise ValueError('Specify a unique saved step to adjust')
+        if omit:
+            revised['steps'].remove(found[0])
+        elif found[0]['kind'] in {'app', 'media'}:
+            found[0]['application'] = replace[1]
+        else:
+            raise ValueError('Only application steps can be replaced')
+    return workflow(revised)
+
+
 def describe(entry):
     if 'value' in entry:
         return f"{entry['name'].replace('_', ' ')}: {entry['value']}"
@@ -166,6 +228,8 @@ def main():
 
 def management_request(request, workflows):
     text = re.sub(r'^(?:please\s+|can you\s+|could you\s+)+', '', request.strip().casefold())
+    if re.search(r'\b(?:today|this time|temporarily|for now)\b', text) and re.match(r'^(?:change|update|modify|edit)\b', text):
+        return False
     explicit = re.match(r'^(?:remember\b|forget\b|i prefer\b|from now on\b|whenever i ask\b|save\b(?:\s+(?:this|that|what we (?:just )?did|the (?:last|completed) task)\s+as\b|.*\bworkflow\b)|create\b.*\bworkflow\b|what (?:do you remember|are my saved))', text)
     management = re.match(r'^(?:list|show|inspect|delete|remove|clear|rename|change|update|modify|edit)\b', text)
     memory_topic = re.search(r'\b(?:workflows?|memor(?:y|ies)|saved preferences?|remembered preferences?|my (?:[\w-]+ ){0,3}preferences?)\b', text)
@@ -299,7 +363,12 @@ def run_workflow(store, definition, action, confirm, cancelled, task, on_status,
     from dive import desktop
     if not action or task.guidance:
         return 'Guidance mode is read-only. Switch to Action mode to run this workflow.\n' + describe(definition)
+    if cancelled.is_set():
+        task.status = 'cancelled'
+        return 'Workflow cancelled.'
     task.begin('Run ' + definition['name'], action)
+    task.workflow = definition
+    task.plan = [dict(step) for step in definition['steps']]
     prefs = {e['name']: e['value'] for e in store.entries('preference')}
     resolved = []
     call_count = 0
@@ -313,6 +382,7 @@ def run_workflow(store, definition, action, confirm, cancelled, task, on_status,
         if error_of(result) or result.get('verified') is False:
             raise RuntimeError(error_of(result) or 'Desired state could not be verified')
         trace.emit('workflow_result', tool=name, verified=True)
+        task.record(name, args, result)
         return result
     def matches(key, entry):
         aliases = desktop.application_aliases(key, entry)
@@ -353,7 +423,9 @@ def run_workflow(store, definition, action, confirm, cancelled, task, on_status,
         for index, step in enumerate(resolved, 1):
             if cancelled.is_set():
                 raise RuntimeError('Cancelled')
-            on_status(f'Workflow step {index}/{len(resolved)}')
+            task.workflow_index = index - 1
+            task.pending = f'Workflow step {index}/{len(resolved)}'
+            on_status(task.pending)
             kind = step['kind']
             number = step.get('workspace')
             if kind == 'app':
@@ -407,11 +479,13 @@ def run_workflow(store, definition, action, confirm, cancelled, task, on_status,
         if cancelled.is_set():
             raise RuntimeError('Cancelled')
         task.status = 'completed'
+        task.workflow_index = None
         task.durable_steps = definition['steps'][:]
         task.summary = f"{definition['name']} completed."
     except (ValueError, RuntimeError, OSError, KeyError, desktop.subprocess.SubprocessError) as exc:
         task.status = 'cancelled' if cancelled.is_set() else 'blocked'
         task.summary = f"{definition['name']} stopped: {exc}"
+    task.pending = ''
     return task.summary
 
 

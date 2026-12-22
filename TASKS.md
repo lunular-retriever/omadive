@@ -133,3 +133,15 @@ The earlier M8 IDs above refer to the already delivered app-launch hotfix.
 | M18.5 | Implement workflow editing and user-facing management | Completed, natural language and local CLI | M18.4 |
 | M18.6 | Integrate personalization, privacy and authorization | Completed, focused simulation; no automatic suggestions | M18.3–5 |
 | M18.7 | Focused acceptance validation and deployment | Completed, native acceptance and deployment verified | M18.3–6 |
+
+## M19 — Unified interactive sessions, live steering and user takeover
+
+| ID | Task | Status | Depends |
+|---|---|---|---|
+| M19.1 | Assess interaction and session coordination | Completed | M18 |
+| M19.2 | Unified state and scoped guidance/action transitions | Completed; live Calculator and Firefox setting/reversal verified | M19.1 |
+| M19.3 | Live text and voice steering | Completed; live text and simulated voice handoff | M19.2 |
+| M19.4 | Pause, takeover, resume and stale-action invalidation | Completed; live workflow pause/resume and focused cancellation regressions | M19.2–3 |
+| M19.5 | Workflow adaptation and shared task continuity | Completed; live one-time workspace substitution and reassessment | M19.2–4 |
+| M19.6 | UI controls and interaction feedback | Completed; Qt lifecycle tests | M19.2–4 |
+| M19.7 | Focused acceptance validation and deployment | In progress | M19.2–6 |

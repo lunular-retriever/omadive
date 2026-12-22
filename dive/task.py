@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 import json
 import re
 import time
+from dive.session import correction
 
 
 @dataclass(frozen=True)
@@ -36,17 +37,27 @@ class TaskState:
     unsupported_steps: bool = False
     guidance: object = None
     guidance_update: dict | None = None
+    workflow: dict | None = None
+    workflow_index: int | None = None
+    directives: list = field(default_factory=list)
+    delegation: object = None
+    continuation: bool = False
 
     def begin(self, objective, action):
         previous = self.context() if self.objective else None
-        continuation = bool(previous and re.match(
-            r"^(?:actually|continue|resume|undo|try another|what went wrong|now|next|instead)\b",
-            objective.strip(), re.I))
+        continuation = bool(previous and (self.continuation or correction(objective)))
+        self.continuation = False
         if self.guidance:
             self.root_objective = self.guidance.objective
             continuation = True
         else:
             self.root_objective = self.root_objective if continuation else objective
+        if continuation:
+            self.directives = (self.directives + [objective])[-8:]
+        else:
+            self.directives = []
+            self.workflow = None
+            self.workflow_index = None
         self.objective = objective
         self.mode = 'Action' if action else 'Guidance'
         self.status = 'running'
@@ -72,7 +83,8 @@ class TaskState:
     def context(self):
         return {'objective': self.objective, 'root_objective': self.root_objective, 'mode': self.mode, 'status': self.status,
                 'plan': self.plan, 'recent_results': self.results[-10:],
-                'pending': self.pending, 'summary': self.summary[:1200],
+                'pending': self.pending, 'summary': self.summary[:1200], 'directives': self.directives,
+                **({'workflow': self.workflow, 'workflow_index': self.workflow_index} if self.workflow else {}),
                 **({'guidance': self.guidance.context()} if self.guidance else {})}
 
 

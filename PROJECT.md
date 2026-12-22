@@ -6,7 +6,7 @@ A fully local Omarchy assistant with text, push-to-talk, streamed replies, guida
 - Explain consequential approval prompts; resolve uncertain visual grounding through additional observation or clarification. Keep worker-to-Qt updates and deferred Event notification on the GUI thread.
 - In Action mode, explicit desktop commands must report the executed tool outcome; never present a no-call or failed tool as complete.
 - Authenticated reasoning against either existing quantization, bounded history/output and serialized requests. Preserve production context and native vision.
-- Native screenshot and window geometry, reliable coordinate mapping, OCR/accessibility before grounding, structured desktop operations; confirmation for consequential actions; no actions in guidance mode.
+- Native screenshot and window geometry, reliable coordinate mapping, OCR/accessibility before grounding, structured desktop operations; confirmation for consequential actions; guidance is read-only except for an explicitly delegated scoped action.
 - Local English/German speech where practical, push-to-talk, incremental output and interruption.
 - Measure actual resource usage and representative latencies, CPU fallback for grounding; preserve existing pressure safeguards.
 - Repeatable user-scoped setup, start/stop/status/doctor and rollback, focused tests and documentation.
@@ -50,3 +50,7 @@ Existing native routing uses compact first-call inference for explicit workspace
 ## M18 personalization
 
 Store explicit preferences and named, structured native desired states in a small user-only SQLite database outside the repository. The active task retains verified reusable intentions in RAM independently of conversation and redacted diagnostics. Explicit management uses an isolated local interpretation request without desktop observations; execution resolves saved targets against current desktop state and uses the existing authorization-aware native dispatcher. Relevant preferences are deterministically filtered into ordinary and guided requests, including the compact native route. No background memory extraction, suggestion service, scheduled workflow or additional model.
+
+## M19 interactive sessions
+
+One Qt interaction coordinator owns pending input, temporary authorization, pause/takeover and asynchronous handoff. The single serial reasoning loop continues to use TaskState and GuidedSession, including bounded prior results, revised directives, fresh desktop observations and effective workflow steps. Text, PTT and half-duplex conversation can redirect a live turn; cancellation invalidates old reasoning, approvals, grounding, actions and speech before a new worker starts. Guidance can temporarily delegate one previously highlighted control in its observed window or the remaining scoped walkthrough, preserving independent consequential checks and verified outcomes. Explicit takeover switches to user-controlled guidance; pause/resume use fresh desktop state. Workflow overrides are validated ephemeral copies. No second runtime, privileged input monitor or continuous visual inference.

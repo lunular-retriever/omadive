@@ -12,7 +12,7 @@ from dive.authorization import HIGH_CONSEQUENCE_CONTEXT
 
 
 def requested(text):
-    return bool(re.search(r'\b(?:walk me through|guide me through|guide me step by step|help me (?:configure|set up|enable|disable|change)|step[- ]by[- ]step)\b', text, re.I))
+    return bool(re.search(r'\b(?:walk me through|guide me through|guide me step by step|help me (?:configure|set up|enable|disable|change)|step[- ]by[- ]step|where (?:do|can) i (?:enable|disable|change|find)|show me where|locate)\b', text, re.I))
 
 
 @dataclass
@@ -45,9 +45,11 @@ class GuidedSession:
     completion: str = ''
     uncertainty: str = ''
     completed: list = field(default_factory=list)
+    directives: list = field(default_factory=list)
     target: object = None
     bubble_bounds: tuple | None = None
     last_highlighted_control: str = ""
+    last_target_window: str = ""
     baseline: Observation | None = None
     candidate: Observation | None = None
     next_sample: float = 0
@@ -95,7 +97,7 @@ class GuidedSession:
     def context(self):
         return dict(objective=self.objective, instruction=self.instruction,
                     expected=self.expected, completion=self.completion,
-                    uncertainty=self.uncertainty, completed=self.completed[-8:],
+                    uncertainty=self.uncertainty, completed=self.completed[-8:], directives=self.directives[-8:],
                     last_highlighted_control=self.last_highlighted_control)
 
 
