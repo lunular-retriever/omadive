@@ -6,6 +6,7 @@ import json
 import re
 from dataclasses import dataclass
 import subprocess
+import time
 
 import httpx
 from PIL import Image, ImageChops, ImageStat
@@ -48,7 +49,7 @@ def physical_control(element, elements):
     return next(iter(children.values())) if len(children) == 1 else element if not children else None
 
 
-def accessibility_target(shot, target):
+def accessibility_target(shot, target, *, alternatives=()):
     if not shot.window or not shot.window.get("pid"):
         return None
     from localdive.a11y.atspi import AtspiSource
@@ -77,35 +78,37 @@ def accessibility_target(shot, target):
             and min(e.box[2:]) > 0 and e.role != "text"
             and (e.role != "other" or e.checked is not None or e.expanded is not None)
         ]
-        candidates = [e for e in interactive if e.name.casefold() == target.casefold()
-                      and (within(e) or e.role in {"checkbox", "switch", "radio"})]
-        if not candidates:
-            candidates = [e for e in interactive if within(e) and getattr(e, "description", "").casefold() == target.casefold()]
-        # A description often includes the control role or abbreviates a long
-        # accessibility label. Only use ordered, complete words for a unique
-        # stateful control; generic single-word guesses remain ambiguous.
-        if not candidates:
-            words = re.findall(r"\w+", target.casefold())
-            words = [word for word in words if word not in {"the", "switch", "checkbox", "toggle"}]
-            if len(words) >= 3:
-                pattern = r"\b" + r"\b.*\b".join(map(re.escape, words)) + r"\b"
-                candidates = [e for e in interactive if e.role in {"checkbox", "switch", "radio"}
-                              and e.checked is not None and re.search(pattern, e.name.casefold())]
-        if not candidates and re.search(r"\b(hamburger|main menu|application menu|menu button|three.line|three horizontal line)\b", target, re.I):
-            menu_names = {"more actions", "menu", "main menu", "application menu", "more options"}
-            candidates = [e for e in interactive if within(e) and (
-                e.name.casefold() in menu_names or (e.role == "button" and re.search(
-                    r"\b(?:open|show)\s+(?:the\s+)?(?:application|main)\s+menu\b", getattr(e, "description", ""), re.I)))]
-        # Some toolkits expose the same visible object through multiple tree
-        # paths. Identical name, geometry and state are one physical target.
-        candidates = list({(e.name, e.role, e.box, e.checked, e.expanded): e for e in candidates}.values())
-        if len(candidates) != 1:
-            return None
-        e = candidates[0]
-        control = physical_control(e, interactive)
-        if control is None or not within(control):
-            return None
-        return Target(*control.center, "AT-SPI", e.name, control.checked, e.expanded, e.role, control.box)
+        for target in (target, *alternatives):
+            candidates = [e for e in interactive if e.name.casefold() == target.casefold()
+                          and (within(e) or e.role in {"checkbox", "switch", "radio"})]
+            if not candidates:
+                candidates = [e for e in interactive if within(e) and getattr(e, "description", "").casefold() == target.casefold()]
+            # A description often includes the control role or abbreviates a long
+            # accessibility label. Only use ordered, complete words for a unique
+            # stateful control; generic single-word guesses remain ambiguous.
+            if not candidates:
+                words = re.findall(r"\w+", target.casefold())
+                words = [word for word in words if word not in {"the", "switch", "checkbox", "toggle"}]
+                if len(words) >= 3:
+                    pattern = r"\b" + r"\b.*\b".join(map(re.escape, words)) + r"\b"
+                    candidates = [e for e in interactive if e.role in {"checkbox", "switch", "radio"}
+                                  and e.checked is not None and re.search(pattern, e.name.casefold())]
+            if not candidates and re.search(r"\b(hamburger|main menu|application menu|menu button|three.line|three horizontal line)\b", target, re.I):
+                menu_names = {"more actions", "menu", "main menu", "application menu", "more options"}
+                candidates = [e for e in interactive if within(e) and (
+                    e.name.casefold() in menu_names or (e.role == "button" and re.search(
+                        r"\b(?:open|show)\s+(?:the\s+)?(?:application|main)\s+menu\b", getattr(e, "description", ""), re.I)))]
+            # Some toolkits expose the same visible object through multiple tree
+            # paths. Identical name, geometry and state are one physical target.
+            candidates = list({(e.name, e.role, e.box, e.checked, e.expanded): e for e in candidates}.values())
+            if len(candidates) != 1:
+                continue
+            e = candidates[0]
+            control = physical_control(e, interactive)
+            if control is None or not within(control):
+                continue
+            return Target(*control.center, "AT-SPI", e.name, control.checked, e.expanded, e.role, control.box)
+        return None
     except (ValueError, TypeError, KeyError, OSError):
         return None
     return None
@@ -121,36 +124,39 @@ def run_ocr(image, *, tsv=False, cancelled=None, timeout=12):
         return run(*args, input_data=data.getvalue(), timeout=timeout).decode(errors="replace")
 
 
-def ocr_target(shot, target, cancelled=None):
+def ocr_target(shot, target, cancelled=None, *, alternatives=()):
     # Tesseract reads small desktop fonts much better after modest scaling.
     # Retain the logical geometry so matched text still maps to desktop pixels.
     if max(shot.image.size) <= 1600:
         image = shot.image.resize((shot.image.width * 2, shot.image.height * 2), Image.Resampling.LANCZOS)
         shot = Capture(image, shot.origin, shot.logical_size, shot.window)
     rows = list(csv.DictReader(io.StringIO(run_ocr(shot.image, tsv=True, cancelled=cancelled)), delimiter="\t"))
-    matches = []
-    words = target.strip().casefold().split()
-    if not words:
-        return None
     lines = {}
     for row in rows:
         if row["text"].strip():
             key = tuple(row[k] for k in ("block_num", "par_num", "line_num"))
             lines.setdefault(key, []).append(row)
-    for line in lines.values():
-        for i in range(len(line) - len(words) + 1):
-            segment = line[i:i + len(words)]
-            if [r["text"].strip().casefold() for r in segment] != words:
-                continue
-            if any(float(r["conf"]) < 80 for r in segment):
-                continue
-            left = min(int(r["left"]) for r in segment)
-            top = min(int(r["top"]) for r in segment)
-            right = max(int(r["left"]) + int(r["width"]) for r in segment)
-            bottom = max(int(r["top"]) + int(r["height"]) for r in segment)
-            matches.append(Target(*shot.to_desktop((left + right) // 2, (top + bottom) // 2), "OCR", target))
-    return matches[0] if len(matches) == 1 else None
+    for target in (target, *alternatives):
+        matches = []
+        words = target.strip().casefold().split()
+        if not words:
+            continue
+        for line in lines.values():
+            for i in range(len(line) - len(words) + 1):
+                segment = line[i:i + len(words)]
+                if [r["text"].strip().casefold() for r in segment] != words:
+                    continue
+                if any(float(r["conf"]) < 80 for r in segment):
+                    continue
+                left = min(int(r["left"]) for r in segment)
+                top = min(int(r["top"]) for r in segment)
+                right = max(int(r["left"]) + int(r["width"]) for r in segment)
+                bottom = max(int(r["top"]) + int(r["height"]) for r in segment)
+                matches.append(Target(*shot.to_desktop((left + right) // 2, (top + bottom) // 2), "OCR", target))
+        if len(matches) == 1:
+            return matches[0]
 
+    return None
 
 def parse_point(shot, result):
     if not isinstance(result, dict) or result.get("not_found") is True:
@@ -174,7 +180,7 @@ def parse_point(shot, result):
     )
 
 
-def locate(shot: Capture, target: str, *, use_ocr=True, cancelled=None):
+def locate(shot: Capture, target: str, *, use_ocr=True, cancelled=None, timing=None):
     if not target.strip() or len(target) > 250:
         raise ValueError("Invalid target description")
     shot = active_capture(shot)
@@ -190,21 +196,24 @@ def locate(shot: Capture, target: str, *, use_ocr=True, cancelled=None):
         candidates = [exact]
         if match:
             candidates.append(match.group(1).strip("\"' "))
-        for label in candidates:
+        if cancelled is not None and cancelled.is_set():
+            raise RuntimeError("Cancelled")
+        started = time.monotonic()
+        found = accessibility_target(shot, candidates[0], alternatives=candidates[1:])
+        if timing:
+            timing("accessibility", duration=round(time.monotonic() - started, 3), matched=bool(found))
+        if found:
+            return found
+        # A text label beside an unlabeled switch need not be clickable.
+        if not re.search(r"\b(switch|checkbox|toggle|radio button)\b", exact, re.I):
             if cancelled is not None and cancelled.is_set():
                 raise RuntimeError("Cancelled")
-            found = accessibility_target(shot, label)
+            started = time.monotonic()
+            found = ocr_target(shot, candidates[0], cancelled, alternatives=candidates[1:])
+            if timing:
+                timing("ocr", duration=round(time.monotonic() - started, 3), matched=bool(found))
             if found:
                 return found
-        # A text label beside an unlabeled switch is not necessarily a
-        # clickable surface. Let visual grounding locate the switch itself.
-        if not re.search(r"\b(switch|checkbox|toggle|radio button)\b", exact, re.I):
-            for label in candidates:
-                if cancelled is not None and cancelled.is_set():
-                    raise RuntimeError("Cancelled")
-                found = ocr_target(shot, label, cancelled)
-                if found:
-                    return found
     image = shot.image.copy()
     image.thumbnail((1280, 1280))
     async def ground():
@@ -222,7 +231,10 @@ def locate(shot: Capture, target: str, *, use_ocr=True, cancelled=None):
             response.raise_for_status()
             return response.json()["choices"][0]["message"]["content"]
 
+    started = time.monotonic()
     content = run_cancellable(ground, cancelled, 60)
+    if timing:
+        timing("deixis", duration=round(time.monotonic() - started, 3))
     try:
         return parse_point(shot, json.loads(content))
     except (ValueError, TypeError):

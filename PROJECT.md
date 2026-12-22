@@ -42,3 +42,7 @@ Acceptance requires successful real desktop tasks and readable guidance with spe
 ## M16 visual intelligence
 
 The CPU grounder is Deixis 0.8B Q6_K with its pinned F16 projector. Exact structured control identity, unique physical switch geometry and checked state take priority. Visual targets from Deixis or a bounded Qwen fallback require semantic verification, fresh geometry and appearance; independent authorization and objective verification remain. Original-resolution observations and non-focused-window scope are preserved. Idle speech-model release bounds resource residency across long inactive periods. See TESTS.md for the compact installed-application comparison and acceptance limits.
+
+## M17 responsiveness
+
+Existing native routing uses compact first-call inference for explicit workspace, application, audio and media operations. Full contextual recovery and adaptive budgets remain available. Grounding reuses observations within a single localization and uses checked-state evidence for reliable native controls. Redacted execution traces include inference input size, token/cache counts, first-delta latency, capture, localization and verification times. Guidance confirms meaningful changes on the next observation tick while retaining scope and stability checks.

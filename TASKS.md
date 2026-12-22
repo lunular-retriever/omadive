@@ -110,3 +110,14 @@ The earlier M8 IDs above refer to the already delivered app-launch hotfix.
 | M16.5 | Optimize resource allocation and assess an optional desktop profile | Completed; no profile justified | M16.1 |
 | M16.6 | Improve state-dependent visual execution | Completed; switch and reversal verified | M16.3 |
 | M16.7 | Real-world validation and deployment | Completed; deployed, human re-rating pending | M16.3–M16.6 |
+
+## M17 — Responsiveness and execution efficiency
+
+| ID | Task | Status | Depends |
+|---|---|---|---|
+| M17.1 | Profile representative requests and identify bottlenecks | Measured native, visual and inference stages | M16 |
+| M17.2 | Optimize simple native operations and context construction | Implemented, paired workspace measurement | M17.1 |
+| M17.3 | Reduce redundant visual observations and localization work | Implemented, state changes verified | M17.1 |
+| M17.4 | Improve multi-step execution and guided progression latency | Partial; guidance scheduling changed, live progression and Firefox remain open | M17.3 |
+| M17.5 | Improve voice and perceived responsiveness | Measured digital voice; synthesis cancellation fixed, human voice pending | M17.1 |
+| M17.6 | Focused before-and-after validation and deployment | Partial deployment; remaining live acceptance open | M17.2–5 |

@@ -95,12 +95,15 @@ class StrataBrain(OpenAICompatBrain):
         """Stream answer text and collect native function-call deltas."""
         from localdive.interfaces import BrainReply
 
+        started = time.monotonic()
         payload = self._payload(messages, getattr(self, "turn_tokens", 1024))
         choice = (
             {"type": "function", "function": {"name": selected}} if selected else "auto"
         )
         payload.update(stream=True, tools=tools, tool_choice=choice, stream_options={"include_usage": True})
         self.last_usage = 0
+        self.metrics = {"schemas": len(tools), "images": sum(isinstance(m.get("content"), list) for m in messages),
+                        "payload_build_seconds": round(time.monotonic() - started, 3)}
         self.finish_reason = None
         calls = {}
         text = []
@@ -114,6 +117,9 @@ class StrataBrain(OpenAICompatBrain):
                     "POST", f"{BASE_URL}/chat/completions", json=payload
                 ) as response:
                     response.raise_for_status()
+                    content_length = response.request.headers.get("content-length")
+                    if content_length and content_length.isdecimal():
+                        self.metrics["payload_bytes"] = int(content_length)
                     async for line in response.aiter_lines():
                         if cancelled.is_set():
                             break
@@ -126,12 +132,21 @@ class StrataBrain(OpenAICompatBrain):
                         if raw == "[DONE]":
                             break
                         data = json.loads(raw)
-                        self.last_usage = (data.get("usage") or {}).get("completion_tokens", self.last_usage)
+                        usage = data.get("usage") or {}
+                        self.last_usage = usage.get("completion_tokens", self.last_usage)
+                        for key in ("prompt_tokens", "completion_tokens"):
+                            if type(usage.get(key)) is int:
+                                self.metrics[key] = usage[key]
+                        cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
+                        if type(cached) is int:
+                            self.metrics["cached_tokens"] = cached
                         choices = data.get("choices", [])
                         if not choices:
                             continue
                         self.finish_reason = choices[0].get("finish_reason") or self.finish_reason
                         delta = choices[0].get("delta", {})
+                        if any(delta.get(k) for k in ("content", "reasoning_content", "reasoning", "tool_calls")):
+                            self.metrics.setdefault("first_delta_seconds", round(time.monotonic() - started, 3))
                         generated_chars += len(delta.get("reasoning_content") or delta.get("reasoning") or "")
                         if content := delta.get("content"):
                             text.append(content)
@@ -158,6 +173,7 @@ class StrataBrain(OpenAICompatBrain):
                                 generated_chars += len(value)
 
         run_cancellable(receive, cancelled, min(self.timeout, remaining))
+        self.metrics["duration"] = round(time.monotonic() - started, 3)
         if not self.last_usage:
             self.last_usage = max(1, generated_chars // 3)
         # A truncated, cancelled or unterminated stream must never dispatch a

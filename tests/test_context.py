@@ -37,7 +37,7 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(crop.image.size, (400, 300))
         target = Target(400, 500, "AT-SPI", "Settings")
         with patch("dive.grounding.accessibility_target",
-                   side_effect=lambda _, label: target if label == "Settings" else None):
+                   side_effect=lambda _, label, alternatives=(): target if "Settings" in (label, *alternatives) else None):
             self.assertEqual(locate(shot, "Settings button in the current window"), target)
 
     def test_interrupted_task_continuity(self):

@@ -182,6 +182,12 @@ class Voice:
         try:
             self.speaker.speak(sentences)
         finally:
+            # Playback stops immediately, but the upstream synthesis worker can
+            # still be inside ONNX. Keep this request alive until it unwinds.
+            # This also prevents a new CPU speech turn contending with it.
+            worker = getattr(self.speaker, "_worker", None)
+            if worker:
+                worker.join()
             self.last_used = time.monotonic()
 
     def release_idle(self, idle_seconds=300):

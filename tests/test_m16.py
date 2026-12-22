@@ -1,5 +1,6 @@
 """Regressions for observed named-row and small-control failures."""
 import unittest
+import json
 import sys
 import time
 from threading import Event, Timer
@@ -7,8 +8,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from PIL import Image, ImageDraw
 from dive import desktop
-from dive.grounding import Target, accessibility_target, target_unchanged
-from dive.planner import explicit_checked
+from dive.grounding import Target, accessibility_target, ocr_target, target_unchanged
+from dive.planner import explicit_checked, respond
+from dive.task import TaskState
 from dive.highlight import Highlight
 
 
@@ -37,6 +39,40 @@ class M16Tests(unittest.TestCase):
         rows = [element('Force Breeze theme', (100, 50, 538, 77)), element('Force Breeze theme', (100, 150, 538, 77))]
         with patch('localdive.a11y.atspi.AtspiSource.snapshot', return_value=SimpleNamespace(elements=rows)):
             self.assertIsNone(accessibility_target(shot, 'Force Breeze theme'))
+
+    def test_same_observation_reuses_accessibility_and_ocr_for_label_alternatives(self):
+        window = {'address': '0x1', 'pid': 42, 'at': [0, 0], 'size': [700, 300]}
+        shot = desktop.Capture(Image.new('RGB', (700, 300)), (0, 0), (700, 300), window)
+        row = element('Settings', (100, 50, 100, 30))
+        with patch('localdive.a11y.atspi.AtspiSource.snapshot', return_value=SimpleNamespace(elements=[row])) as query:
+            self.assertEqual(accessibility_target(shot, 'Settings button', alternatives=['Settings']).label, 'Settings')
+            query.assert_called_once()
+        tsv = 'block_num\tpar_num\tline_num\ttext\tconf\tleft\ttop\twidth\theight\n1\t1\t1\tSettings\t95\t200\t100\t200\t60\n'
+        with patch('dive.grounding.run_ocr', return_value=tsv) as query:
+            self.assertEqual(ocr_target(shot, 'Settings button', alternatives=['Settings']).label, 'Settings')
+            query.assert_called_once()
+
+    def test_already_satisfied_control_needs_no_click_or_image(self):
+        window = {'address': '0x1', 'class': 'fixture', 'title': 'Settings', 'at': [0, 0], 'size': [700, 300]}
+        shot = desktop.Capture(Image.new('RGB', (700, 300)), (0, 0), (700, 300), window)
+        context = SimpleNamespace(previous='0x1', snapshot=lambda refresh=False: {'active_window': window})
+        calls = [('click_target', {'target': 'Force Breeze Theme'}),
+                 ('verify_outcome', {'achieved': True, 'evidence': 'Unchecked', 'reply': 'Already disabled.'})]
+
+        def plan(messages, schemas, *_):
+            name, args = calls.pop(0)
+            self.assertFalse(any(isinstance(m.get('content'), list) for m in messages))
+            self.assertIn(name, [schema['function']['name'] for schema in schemas])
+            return SimpleNamespace(content='', tool_calls=[{'id': name, 'function': {'name': name, 'arguments': json.dumps(args)}}])
+
+        brain = SimpleNamespace(stream_plan=plan)
+        task = TaskState()
+        target = Target(150, 100, 'AT-SPI', 'Force Breeze Theme', False, role='checkbox')
+        with patch('dive.planner.locate', return_value=target), patch('dive.desktop.hypr', return_value=window), patch('dive.desktop.click') as click:
+            reply = ''.join(respond(brain, [{'role': 'system', 'content': ''}, {'role': 'user', 'content': 'Disable Force Breeze Theme.'}], True, capture_screen=lambda: shot, context=context, task=task))
+            self.assertEqual(task.status, 'completed')
+            self.assertEqual(reply, 'Already disabled.')
+            click.assert_not_called()
 
     def test_desired_state_long_accessible_label(self):
         label = "Force KDE's Breeze theme when Easy Effects starts"

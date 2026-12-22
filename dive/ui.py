@@ -715,7 +715,7 @@ class Assistant(QWidget):
         if generation is not self.cancelled or session is not self.task.guidance or self.busy or self.recording or self.conversation_speaking or session.status not in {"Waiting", "Away"}:
             return
         session.idle_samples += 1
-        session.next_sample = time.monotonic() + (1.0 if session.candidate else min(3, 1 + session.idle_samples / 8))
+        session.next_sample = time.monotonic() + min(3, 1 + session.idle_samples / 8)
         if observation is None:
             session.candidate = None
             if session.status != "Away":
@@ -729,7 +729,12 @@ class Assistant(QWidget):
             self.set_status("Guidance · waiting")
             self.start_request("Reassess the guided application after returning to it.", automatic=True)
             return
-        if session.observe(observation):
+        changed = session.observe(observation)
+        if session.candidate:
+            # Confirm a detected change on the next timer tick, without waiting
+            # through the progressively longer idle polling interval.
+            session.next_sample = time.monotonic() + .4
+        if changed:
             session.idle_samples = 0
             print("Guidance meaningful change", flush=True)
             self.pointer.clear()
