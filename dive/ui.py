@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
 from dive.highlight import Highlight
 from dive import desktop
 from dive.planner import respond, SYSTEM
+from dive.memory import management_request
 from dive.context import DesktopContext
 from dive.task import TaskState, history_window
 from dive.guidance import GuidedSession, requested, sample, fingerprint
@@ -917,6 +918,11 @@ class Assistant(QWidget):
             self.interaction.autonomous = action and not scope
         if action and not scope:
             self.interaction.takeover = False
+            if not self.task.continuation and not management_request(text, []):
+                # Bind the accepted objective before the inference thread can
+                # be superseded. A correction at startup must not inherit an
+                # unrelated previous workflow or its authorization.
+                self.task.begin(text, True)
         self.show_compact("Acting · delegated step" if scope and not scope.remaining else "Acting" if action else "Guiding" if guided else "Thinking")
         request_history = history_window(self.history + [{"role": "user", "content": text[:12000]}])
         if not automatic:
@@ -1099,7 +1105,11 @@ class Assistant(QWidget):
             if text:
                 self.history.append({"role": "assistant", "content": text})
                 self.show_reply(text)
-            self.show_compact("Guidance · delegated step finished" if self.task.status == "completed" else "Guidance · action requires review")
+            if self.task.status == "completed":
+                state = "Guidance · objective completed" if scope.remaining else "Guidance · delegated step finished"
+            else:
+                state = "Guidance · action requires review"
+            self.show_compact(state)
             return
         if self.cancelled.is_set():
             text = ""
@@ -1537,7 +1547,7 @@ class Assistant(QWidget):
         mic = "Mic on · " if microphone_on else "Mic off · " if self.conversation else ""
         if self.conversation or microphone_on:
             self.compact_status.setText(self.compact_status.fontMetrics().elidedText(
-                f"{mic}{'Guide' if self.task.guidance else self.mode.currentText()} · {state[:45]}",
+                f"{mic}{'Delegated' if self.interaction.delegated else 'Guide' if self.task.guidance else self.mode.currentText()} · {state[:45]}",
                 Qt.TextElideMode.ElideRight, 235 if self.conversation else 245))
         else:
             self.compact_status.setText(f"{prefix} · {state[:55]}")

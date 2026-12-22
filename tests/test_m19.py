@@ -85,6 +85,23 @@ class SteeringTests(unittest.TestCase):
             click.assert_not_called()
             self.assertEqual(task.status, 'cancelled')
 
+    def test_steer_before_workflow_worker_resolves_invocation(self):
+        with TemporaryDirectory() as tmp:
+            store = Memory(Path(tmp) / 'memory.sqlite3')
+            previous = store.put('workflow', {'name': 'Old Setup', 'steps': [{'kind': 'app', 'application': 'Papers', 'workspace': 2}]})
+            current = store.put('workflow', {'name': 'New Setup', 'steps': [{'kind': 'app', 'application': 'Calculator', 'workspace': 2}]})
+            task = TaskState(workflow=previous)
+            # The GUI binds an unrelated accepted objective before its worker starts.
+            task.begin('Prepare my New Setup', True)
+            self.assertIsNone(task.workflow)
+            messages = [{'role': 'system', 'content': ''}, {'role': 'user', 'content': 'Prepare my New Setup'}, {'role': 'assistant', 'content': 'Interrupted'}, {'role': 'user', 'content': 'Actually use workspace 4 instead of workspace 2'}]
+            with patch('dive.planner.run_workflow', return_value='Completed.') as execute:
+                self.assertEqual(''.join(respond(SimpleNamespace(), messages, True, task=task, memory=store)), 'Completed.')
+                revised = execute.call_args.args[1]
+                self.assertEqual(revised['name'], current['name'])
+                self.assertEqual(revised['steps'], [{'kind': 'app', 'application': 'Calculator', 'workspace': 4}])
+                self.assertEqual(store.entries('workflow'), [current, previous])
+
     def test_ephemeral_adjustments_and_continuity(self):
         with TemporaryDirectory() as tmp:
             store = Memory(Path(tmp) / 'memory.sqlite3')

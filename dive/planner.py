@@ -1423,9 +1423,22 @@ def respond(brain, messages, action_mode=False, confirm=lambda *_: False,
         try:
             workflows = memory.entries("workflow") if user_request and not task.guidance else []
             definition, adjustment = invocation(memory, request, workflows) if workflows else (None, "")
-            if task.workflow and action_mode and not informational(request) and not definition:
+            if user_request and action_mode and not task.guidance and not informational(request) and not definition:
                 if correction(request) or command(request) == "resume":
-                    definition, adjustment = task.workflow, request
+                    if task.workflow:
+                        definition, adjustment = task.workflow, request
+                    elif workflows:
+                        # A user can redirect even before the workflow worker
+                        # has resolved its name. Only the immediately previous
+                        # user request can establish that missing invocation.
+                        earlier = next((message["content"] for message in reversed(messages[:-1]) if message["role"] == "user"), "")
+                        previous_definition, previous_adjustment = invocation(memory, earlier, workflows)
+                        if previous_definition:
+                            try:
+                                definition = adapt_workflow(previous_definition, previous_adjustment)
+                                adjustment = request
+                            except ValueError:
+                                definition, adjustment = previous_definition, previous_adjustment
             preferences = memory.relevant(request + (" " + task.guidance.objective if task.guidance else ""))
         except (OSError, sqlite3.Error, ValueError):
             trace.emit("memory_error", category="read_failed")

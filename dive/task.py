@@ -48,13 +48,13 @@ class TaskState:
         continuation = bool(previous and (self.continuation or correction(objective)))
         self.continuation = False
         if self.guidance:
+            continuation = bool(continuation or (previous and self.root_objective == self.guidance.objective))
             self.root_objective = self.guidance.objective
-            continuation = True
         else:
             self.root_objective = self.root_objective if continuation else objective
-        if continuation:
+        if continuation and not self.guidance:
             self.directives = (self.directives + [objective])[-8:]
-        else:
+        elif not continuation:
             self.directives = []
             self.workflow = None
             self.workflow_index = None
