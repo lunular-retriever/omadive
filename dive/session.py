@@ -7,7 +7,7 @@ import re
 def command(text):
     value = ' '.join(re.findall(r"\w+", text.casefold()))
     value = re.sub(r'^(?:(?:actually|please) )+', '', value)
-    if value in {'continue', 'resume', 'continue from here', 'continue the setup', 'continue the workflow', 'continue the task', 'resume the setup', 'resume the workflow', 'resume the task', 'weiter', 'weitermachen'}:
+    if value in {'continue', 'resume', 'continue from here', 'continue the setup', 'continue the workflow', 'continue the task', 'continue the task we were working on', 'continue what we were doing', 'resume the setup', 'resume the workflow', 'resume the task', 'weiter', 'weitermachen'}:
         return 'resume'
     if value in {'pause', 'pause guidance', 'wait', 'warte'} or re.match(r'^pause (?:the )?(?:task|setup|workflow|execution)\b', value):
         return 'pause'

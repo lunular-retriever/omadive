@@ -441,7 +441,7 @@ def move_window(address, number):
         ),
         "Window move",
     )
-    return {"window": address, "workspace": number}
+    return {"window": address, "workspace": number, "verified": True}
 
 
 def application_entries():
@@ -473,6 +473,8 @@ def application_entries():
                     "exec_args": executable,
                     "browser": "WebBrowser" in entry.get("Categories", "").split(";"),
                     "accepts_url": any(code in entry.get("Exec", "") for code in ("%u", "%U")),
+                    "accepts_file": any(code in entry.get("Exec", "") for code in ("%f", "%F", "%u", "%U")),
+                    "mime_types": entry.get("MimeType", "").split(";"),
                 }
             except (configparser.Error, KeyError, UnicodeError, ValueError):
                 continue
@@ -562,6 +564,90 @@ def launch(desktop_id):
     }
 
 
+def observed_locations(snapshot=None, addresses=None):
+    """Exact local paths from supported, uniquely associated application windows.
+
+    Folio follows navigation with its cwd. Papers keeps the displayed PDF open.
+    Ambiguous multi-window processes and multiple PDFs are deliberately omitted.
+    """
+    snapshot = windows() if snapshot is None else snapshot
+    result = []
+    for window in snapshot:
+        check_cancelled()
+        if addresses is not None and window['address'] not in addresses:
+            continue
+        app = window['class'].casefold()
+        if app not in {'folio', 'org.gnome.papers'}:
+            continue
+        pid = window.get('pid')
+        if not isinstance(pid, int) or pid <= 0 or sum(w.get('pid') == pid for w in snapshot) != 1:
+            continue
+        proc = Path('/proc') / str(pid)
+        try:
+            if proc.stat().st_uid != os.getuid() or Path(os.readlink(proc / 'exe')).name != ('folio' if app == 'folio' else 'papers'):
+                continue
+            if app == 'folio':
+                path = Path(os.readlink(proc / 'cwd'))
+                # The title corroborates the active folder (including split panes).
+                if not path.is_dir() or window['title'] != path.name:
+                    continue
+                kind = 'directory'
+            else:
+                paths = set()
+                for index, fd in enumerate((proc / 'fd').iterdir()):
+                    if index >= 512:
+                        break
+                    try:
+                        path = Path(os.readlink(fd))
+                    except OSError:
+                        continue
+                    if path.is_absolute() and path.suffix.casefold() == '.pdf' and path.is_file():
+                        paths.add(path)
+                else:
+                    if len(paths) == 1:
+                        path = paths.pop()
+                        if path.name.casefold() in window['title'].casefold():
+                            kind = 'file'
+                        else:
+                            continue
+                    else:
+                        continue
+                    result.append(dict(window, location=str(path.resolve()), kind=kind))
+                continue
+            result.append(dict(window, location=str(path.resolve()), kind=kind))
+        except (OSError, ValueError):
+            continue
+    return result
+
+
+def open_documents():
+    return [{key: window[key] for key in ('address', 'class', 'workspace', 'location', 'kind')}
+            for window in observed_locations()]
+
+
+def location_application(location, application=None):
+    path = Path(location)
+    mime = 'inode/directory' if path.is_dir() else run('xdg-mime', 'query', 'filetype', str(path), timeout=3).decode().strip()
+    if not mime or mime in {'application/x-desktop', 'application/x-executable', 'application/x-pie-executable', 'application/x-shellscript', 'application/x-ms-dos-executable'} or path.suffix.casefold() == '.desktop':
+        raise ValueError('Specify an ordinary document or directory')
+    identifier = application or run('xdg-mime', 'query', 'default', mime, timeout=2).decode().strip()
+    key, entry = resolve_application(identifier)
+    if not entry['accepts_file'] or (application and mime not in entry['mime_types']):
+        raise ValueError('The installed application does not declare support for this file type')
+    return key, entry
+
+
+def location_windows(location, application=None, snapshot=None):
+    target = str(Path(location).expanduser().resolve())
+    aliases = None
+    if application:
+        key, entry = resolve_application(application)
+        aliases = application_aliases(key, entry)
+    snapshot = windows() if snapshot is None else snapshot
+    addresses = {w['address'] for w in snapshot if aliases is None or w['class'].casefold() in aliases}
+    return [w for w in observed_locations(snapshot, addresses) if w['location'] == target]
+
+
 def open_location(location, application=None):
     from urllib.parse import urlparse
 
@@ -569,62 +655,69 @@ def open_location(location, application=None):
         raise ValueError("Invalid location")
     url = urlparse(location)
     internal_settings = location in {"about:preferences", "chrome://settings", "edge://settings"}
-    if (url.scheme in ("https", "http") and url.netloc) or (application and internal_settings):
+    remote = (url.scheme in ("https", "http") and url.hostname) or (application and internal_settings)
+    if remote:
         target = location
     else:
-        target = Path(location).expanduser()
-        if str(target).casefold() in ("downloads", "documents", "desktop", "home"):
-            target = Path.home() / (
-                "" if str(target).lower() == "home" else str(target).title()
-            )
-        if not target.is_absolute() or not target.exists():
-            raise ValueError(
-                "Specify an existing absolute file or folder or http(s) URL"
-            )
-        target = str(target)
+        path = Path(location).expanduser()
+        if str(path).casefold() in ("downloads", "documents", "desktop", "home"):
+            path = Path.home() / ("" if str(path).lower() == "home" else str(path).title())
+        if not path.is_absolute() or not (path.is_dir() or path.is_file()):
+            raise ValueError("Specify an existing absolute file or folder or http(s) URL")
+        target = str(path.resolve())
+        key, entry = location_application(target, application)
+        existing = location_windows(target, key)
+        if existing:
+            active = hypr('activewindow').get('address')
+            match = next((w for w in existing if w['address'] == active), existing[0])
+            if match['address'] != active:
+                focus(match['address'])
+            return {"opened": target, "window": match['address'], "workspace": match['workspace']['id'],
+                    "verified": True, "already_satisfied": True}
     before = {w["address"]: w["title"] for w in windows()}
-    check_cancelled()
     command = ["xdg-open", target]
-    if application:
+    if not remote:
+        command = ['gtk-launch', key.removesuffix('.desktop'), target]
+    elif application:
         key, entry = resolve_application(application)
-        if (url.scheme not in {"https", "http"} and not internal_settings) or not entry["browser"] or not entry["accepts_url"]:
-            raise ValueError("Named application must be an installed web browser accepting URLs")
+        if not entry['browser'] or not entry['accepts_url']:
+            raise ValueError('Named application must be an installed web browser accepting URLs')
         if internal_settings:
-            # GIO may turn browser-internal schemes into file URIs. Pass the
-            # exact allowlisted URI through the installed entry's URL argument.
-            # Only accept standalone URL field codes; never evaluate shell text.
-            argv = entry["exec_args"]
-            if not any(arg in {"%u", "%U"} for arg in argv) or any(
-                    "%" in arg and arg not in {"%u", "%U"} for arg in argv):
-                raise ValueError("Browser entry cannot accept an internal settings URI directly")
-            command = [target if arg in {"%u", "%U"} else arg for arg in argv]
+            argv = entry['exec_args']
+            if not any(arg in {'%u', '%U'} for arg in argv) or any('%' in arg and arg not in {'%u', '%U'} for arg in argv):
+                raise ValueError('Browser entry cannot accept an internal settings URI directly')
+            command = [target if arg in {'%u', '%U'} else arg for arg in argv]
         else:
-            command = ["gtk-launch", key.removesuffix(".desktop"), target]
-    process = subprocess.Popen(command, stdin=subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               start_new_session=True)
+            command = ['gtk-launch', key.removesuffix('.desktop'), target]
+    check_cancelled()
+    process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, start_new_session=True)
     workspace_id = current_workspace()
-    name = "" if internal_settings else (url.hostname or Path(target).name).casefold()
-    stem = "" if internal_settings else (Path(target).stem.casefold() if not url.hostname else name)
+    observed = None
     for _ in range(50):
-        active = hypr("activewindow")
-        title = active.get("title", "").casefold()
-        if active.get("class") != "omarchy-dive" and active.get("address"):
-            if (name and name in title) or (stem and stem in title):
-                return {"opened": target, "window": active["address"], "title": active["title"],
-                        "workspace": active["workspace"]["id"], "verified": True}
-            if active["address"] not in before or before[active["address"]] != active.get("title"):
-                observed = {"window": active["address"], "title": active.get("title"), "workspace": active["workspace"]["id"]}
-                if internal_settings and active.get("class", "").casefold() in application_aliases(key, entry) and re.match(r"^settings(?:$|\s*[-—])", title):
-                    # Settings-like titles are useful observations, but the
-                    # actual destination must still be inspected by the planner.
-                    break
+        if not remote:
+            matches = location_windows(target, key)
+            if matches:
+                match = next((w for w in matches if w['address'] not in before), matches[0])
+                return {'opened': target, 'window': match['address'], 'title': match['title'],
+                        'workspace': match['workspace']['id'], 'verified': True}
+        active = hypr('activewindow')
+        title = active.get('title', '').casefold()
+        if active.get('class') != 'omarchy-dive' and active.get('address'):
+            if active['address'] not in before or before[active['address']] != active.get('title'):
+                observed = {'window': active['address'], 'title': active.get('title'), 'workspace': active['workspace']['id']}
+                if not remote or (internal_settings and active.get('class', '').casefold() in application_aliases(key, entry) and re.match(r'^settings(?:$|\s*[-—])', title)):
+                    # Allow supported location observation time to settle.
+                    if remote or key not in {'folio.desktop', 'org.gnome.Papers.desktop'}:
+                        break
+            if remote and not internal_settings and url.hostname.casefold() in title and (not application or active.get('class', '').casefold() in application_aliases(key, entry)):
+                return {'opened': target, 'window': active['address'], 'title': active['title'],
+                        'workspace': active['workspace']['id'], 'verified': True}
         if process.poll() not in (None, 0):
-            raise RuntimeError("Default application failed to open location")
-        pause(0.1)
-    return {"open_requested": target, "workspace_at_launch": workspace_id,
-            "verified": False, "observed": locals().get("observed"),
-            "note": "Requested opening; verify document or page in the resulting window."}
+            raise RuntimeError('Application failed to open location')
+        pause(.1)
+    return {'open_requested': target, 'workspace_at_launch': workspace_id, 'verified': False,
+            'observed': observed, 'note': 'Requested opening; verify the exact document or page in the resulting window.'}
 
 
 def window_state(address, state):
@@ -760,7 +853,7 @@ def discover_player(player, operation):
 def media(operation, player="current"):
     if operation not in ("play", "pause", "play-pause", "next", "previous", "stop"):
         raise ValueError("Invalid media operation")
-    selected = resolve_player(player)
+    selected = discover_player(player, operation)
     name, before = selected["player"], selected["status"]
     desired = {"play": "Playing", "pause": "Paused", "stop": "Stopped"}.get(operation)
     if operation == "play-pause":

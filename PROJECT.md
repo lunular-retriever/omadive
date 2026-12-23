@@ -62,3 +62,8 @@ A single managed Quickshell child renders the interactive compact assistant bar 
 ## M22 conversational speech
 
 Whisper Small remains the authoritative local bilingual recognizer. Bounded offline decoding of real in-progress audio provides provisional overlay text and early model warmup; complete-utterance recognition alone enters the interaction coordinator. Adaptive Silero endpointing accounts for short speech and pauses, and confirmed speech prepares inexpensive generation-scoped desktop metadata. Verified responses synthesize while capture remains active until the first audio block is ready. Playback remains half-duplex with PTT interruption; speech onset can supersede earlier reasoning or pending input, including during synthesis preparation. Scoped WebRTC digital routing was assessed, with physical echo handling still requiring acceptance.
+
+
+## M23 generalized workflows and application integration
+
+Extend the existing local workflow schema with bounded typed parameters, explicit defaults, optional prerequisites, fallback applications, exact document and directory goals, newest-file resolution, placement and preferred focus. Invoke with explicit or remembered values, retain one-time bindings in RAM, and reconcile fresh native state on resume. Save user-requested desktop arrangements as supported durable app/location/placement intentions, reporting omissions. Verify Folio navigation and Papers PDFs through unique same-user process/window metadata. Preserve metadata-only bounded search, native-first opening, local SQLite, existing authorization and guided visual fallback. No additional inference service or background filesystem index.

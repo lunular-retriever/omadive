@@ -182,3 +182,15 @@ The earlier M8 IDs above refer to the already delivered app-launch hotfix.
 | M22.6 | Improve speech output responsiveness | Completed; first-audio gate, guided synthesis preparation, bounded spoken replies and real digital playback stop | M22.1 |
 | M22.7 | Integrate session coordination and persistent overlay | Completed; provisional/final text and unified interruption, focused lifecycle checks pass | M22.2–6 |
 | M22.8 | Focused acceptance validation and deployment | Completed; deployed, digital voice, live guided/action, lifecycle and resource checks passed. Physical acoustic and human acceptance pending | M22.2–7 |
+
+## M23 — Generalized workflows and application integration
+
+| Task | Scope | Status | Depends on |
+|---|---|---|---|
+| M23.1 | Assess workflow and application-tool gaps | Completed: existing schemas, dispatcher, session and installed interfaces inspected | M22 |
+| M23.2 | Parameterized and goal-oriented workflows | Completed; live one-time parameters, latest-PDF goals, optional prerequisites and defaults | M23.1 |
+| M23.3 | Desktop arrangement capture and restoration | Completed; live Folio/Papers capture, relocation, layout and focus restored | M23.2, M23.4 |
+| M23.4 | Filesystem and directory operations/verification | Completed; bounded extension search, exact path evidence, equal-basename directories tested | M23.1 |
+| M23.5 | Selected native application integrations | Completed; Folio/Papers exact location checks, MIME handlers and open-document inspection | M23.4 |
+| M23.6 | Adaptation and task continuity | Completed; live cancellation between steps, temporary skip and re-observation; isolated Qt handoff passed | M23.2 |
+| M23.7 | Focused acceptance and deployment | Live A–H checks and 86 regressions passed; deployment pending | M23.2–6 |
