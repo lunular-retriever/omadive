@@ -179,6 +179,6 @@ The earlier M8 IDs above refer to the already delivered app-launch hotfix.
 | M22.3 | Improve adaptive endpointing | Implemented; duration, hesitation and provisional incomplete-phrase handling | M22.1–2 |
 | M22.4 | Integrate proactive desktop context preparation | Implemented; generation-cancellable shared metadata preparation | M22.1 |
 | M22.5 | Evaluate echo-aware interruption and full-duplex operation | Digital WebRTC routing evaluated; physical acceptance pending; safe half-duplex retained | M22.1 |
-| M22.6 | Improve speech output responsiveness | Implemented; first-audio gate, guided synthesis preparation and bounded spoken replies | M22.1 |
-| M22.7 | Integrate session coordination and persistent overlay | Implemented; provisional/final text and unified interruption | M22.2–6 |
-| M22.8 | Focused acceptance validation and deployment | In progress | M22.2–7 |
+| M22.6 | Improve speech output responsiveness | Completed; first-audio gate, guided synthesis preparation, bounded spoken replies and real digital playback stop | M22.1 |
+| M22.7 | Integrate session coordination and persistent overlay | Completed; provisional/final text and unified interruption, focused lifecycle checks pass | M22.2–6 |
+| M22.8 | Focused acceptance validation and deployment | Completed; deployed, digital voice, live guided/action, lifecycle and resource checks passed. Physical acoustic and human acceptance pending | M22.2–7 |
