@@ -1,5 +1,5 @@
 """Synthetic Strata and desktop boundaries for the real session and planner."""
-from collections import deque
+from collections import Counter, deque
 from contextlib import ExitStack
 import io
 import json
@@ -96,6 +96,9 @@ class AgentFixture(ExitStack):
     def query(self, name):
         monitor = {"id": 0, "name": "fixture", "focused": True, "scale": 1, "transform": 0,
                    "x": 0, "y": 0, "width": 160, "height": 120, "activeWorkspace": {"id": self.workspace}}
+        if name == "workspaces":
+            counts = Counter(window["workspace"]["id"] for window in self.windows.values())
+            return [{"id": number, "windows": count} for number, count in counts.items()]
         return {"monitors": [monitor], "activewindow": self.windows.get(self.active, {}),
                 "clients": list(self.windows.values()), "cursorpos": dict(zip(("x", "y"), self.cursor))}[name]
 

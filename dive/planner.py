@@ -718,6 +718,7 @@ def _respond(
                 on_text(task.summary)
             yield task.summary
             return
+        offered = {schema["function"]["name"] for schema in schemas}
         iteration += 1
         trace.emit("planning", turn=iteration, finish=getattr(brain, "finish_reason", None), calls=len(reply.tool_calls))
         if getattr(brain, "metrics", None):
@@ -826,7 +827,7 @@ def _respond(
                     messages.append({"role": "tool", "tool_call_id": call["id"], "content": json.dumps(compact(result, 6000), ensure_ascii=False)})
                     no_progress += 1
                     continue
-                if not any(schema["function"]["name"] == name for schema in schemas):
+                if name not in offered:
                     raise ValueError("Tool unavailable in this mode")
                 validate(tools[name][1], args)
                 if name == selected == "workspace":
@@ -1491,7 +1492,8 @@ def _respond(
             task.record(name, args if isinstance(args, dict) else {}, record_result)
             if changing and not error and isinstance(result, dict):
                 record_step(task, name, args, before_action, result)
-            if name in ACTION_TOOLS or name in {"click_target", "drag_targets"}:
+            # Unoffered calls get tool feedback but aren't steps in the requested task.
+            if name in offered and (name in ACTION_TOOLS or name in {"click_target", "drag_targets"}):
                 if error:
                     last_action_error = error
                     failures[name] = error

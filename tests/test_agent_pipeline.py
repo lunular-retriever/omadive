@@ -83,6 +83,14 @@ class AgentPipeline(unittest.TestCase):
                  stream(LAUNCH, ("workspace", {"number": "3"}), turn=2))
         self.assertEqual(self.sim.inputs, [("workspace", 3)])
 
+    def test_unoffered_launch_does_not_hide_workspace_listing(self):
+        self.sim.open("Editor")
+        reply = self.ask("List occupied workspaces", stream(LAUNCH, ("workspace_info", {})),
+                         stream(text="Workspace 1 has one window."))
+        self.assertFalse(self.sim.inputs)
+        self.assertEqual(reply, "Workspace 1 has one window.")
+        self.assertEqual(self.task.status, "completed")
+
     def test_pause_targets_requested_player_only_once(self):
         self.sim.players.update(tidal="Playing", browser="Playing")
         for _ in range(2):
