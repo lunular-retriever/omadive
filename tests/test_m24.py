@@ -30,6 +30,36 @@ class SettingsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'confirm_consequential'):
                 load_settings(path, defaults)
 
+    def test_integration_rerun_and_removal_preserve_user_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bindings = root / 'bindings.lua'
+            bindings.write_text('-- personal binding\n')
+            units = root / 'units'
+            launcher = root / 'bin' / 'omarchy-dive'
+            application = root / 'applications' / 'omarchy-dive.desktop'
+            state = root / 'state'
+            personal = root / 'settings.json'
+            personal.write_text('{"confirm_consequential": false}')
+            with patch.multiple(installer, BINDINGS=bindings, UNIT=units, BIN=launcher,
+                                APPLICATION=application, STATE=state), patch.object(installer, 'call'), patch.object(installer.subprocess, 'check_output', return_value=''), patch.object(installer.subprocess, 'run'):
+                installer.setup()
+                first = bindings.read_text()
+                installer.setup()
+                self.assertEqual(bindings.read_text(), first)
+                self.assertEqual(first.count(installer.START), 1)
+                self.assertEqual(first.count(installer.END), 1)
+                self.assertTrue(launcher.is_symlink())
+                backups = list(state.glob('integration-*'))
+                self.assertEqual(len(backups), 2)
+                self.assertTrue(any((backup / 'omarchy-dive.service').is_file() for backup in backups))
+                installer.uninstall()
+                self.assertEqual(bindings.read_text(), '-- personal binding\n')
+                self.assertFalse(launcher.exists())
+                self.assertFalse(application.exists())
+                self.assertFalse((units / 'omarchy-dive.service').exists())
+                self.assertEqual(personal.read_text(), '{"confirm_consequential": false}')
+
     def test_managed_block_validation(self):
         block = installer.START + '\nmanaged\n' + installer.END
         text = 'before\n' + block + '\nafter\n'

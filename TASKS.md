@@ -199,11 +199,11 @@ The earlier M8 IDs above refer to the already delivered app-launch hotfix.
 
 | Task | Scope | Status |
 |---|---|---|
-| M24.1 | Release baseline and unresolved defects | Baseline verified |
-| M24.2 | Focused stability and failure handling | Configuration and dependency error handling fixed; Qt regressions passed |
-| M24.3 | Lifecycle and configuration compatibility | Atomic settings, restart limits implemented; deployment check pending |
-| M24.4 | Installation, maintenance, backup and rollback | Installer preflight and integration backups implemented; isolated regression |
-| M24.5 | Privacy and authorization review | Existing scoped protections reviewed; approval preference preserved |
-| M24.6 | Consolidated automated acceptance and resources | 88 unit regressions and isolated Qt lifecycle passed; live smoke pending |
-| M24.7 | User documentation and manual acceptance | Guide and 25-minute checklist prepared |
-| M24.8 | Final deployment and release checkpoint | Pending |
+| M24.1 | Release baseline and unresolved defects | Completed; baseline and defect list recorded |
+| M24.2 | Focused stability and failure handling | Completed; settings/error settlement and delegated click evidence corrected, lifecycle tests passed |
+| M24.3 | Lifecycle and configuration compatibility | Completed; startup/stop and overlay recovery verified; settings compatible |
+| M24.4 | Installation, maintenance, backup and rollback | Completed; real rerun, isolated install/remove test, backup and rollback guide |
+| M24.5 | Privacy and authorization review | Completed focused review; existing scoped protections and approval preference preserved |
+| M24.6 | Consolidated automated acceptance and resources | Completed compact smoke; 90 regressions, live A–G/J and isolated H/I, synthetic speech; physical and sustained daily use pending |
+| M24.7 | User documentation and manual acceptance | Completed; guide and 25-minute checklist |
+| M24.8 | Final deployment and release checkpoint | Completed; implementation `fb1a60d` deployed, healthy; human acceptance pending |
