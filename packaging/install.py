@@ -38,13 +38,13 @@ def remove_block(text):
     return before.rstrip() + "\n" + after.lstrip("\n")
 
 
-def write(path, text):
+def write(path, content):
     path.parent.mkdir(parents=True, exist_ok=True)
     # Preserve the existing file mode and replace only after a complete write.
-    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
+    with tempfile.NamedTemporaryFile(mode="wb", dir=path.parent, delete=False) as stream:
         temporary = Path(stream.name)
         try:
-            stream.write(text)
+            stream.write(content.encode("utf-8") if isinstance(content, str) else content)
             stream.flush()
             os.fsync(stream.fileno())
             if path.exists():
@@ -81,7 +81,7 @@ def setup():
         if errors:
             raise RuntimeError(errors)
     except Exception:
-        write(bindings, backup.read_text())
+        write(bindings, backup.read_bytes())
         call("hyprctl", "reload")
         raise
     for name in ("omarchy-dive.service", "omarchy-dive-grounding.service"):

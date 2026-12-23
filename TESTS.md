@@ -354,4 +354,4 @@ All 90 unit regressions passed, including repeated installer setup and removal w
 
 ## Independent reliability review
 
-Ubuntu and Python 3.12, pinned dependencies. `bash tests/cloud.sh` passed 97 tests, launcher and bootstrap syntax checks, 24 Qt offscreen approval cycles, stale generation rejection and synthetic capture. [Reproduction, simulated failures and remaining workstation checks](docs/reliability-review.md).
+Ubuntu and Python 3.12, pinned dependencies. `bash tests/cloud.sh` passed 98 tests, launcher and bootstrap syntax checks, 24 Qt offscreen approval cycles, stale generation rejection and synthetic capture. [Reproduction, simulated failures and remaining workstation checks](docs/reliability-review.md).

@@ -66,7 +66,7 @@ class SettingsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             target = root / 'dotfiles.lua'
-            target.write_text('-- personal\n')
+            target.write_bytes(b'-- personal\r\n')
             target.chmod(0o640)
             bindings = root / 'bindings.lua'
             bindings.symlink_to(target.name)
@@ -77,7 +77,7 @@ class SettingsTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'invalid config'):
                     installer.setup()
                 self.assertTrue(bindings.is_symlink())
-                self.assertEqual(target.read_text(), '-- personal\n')
+                self.assertEqual(target.read_bytes(), b'-- personal\r\n')
                 installer.setup()
                 installer.setup()
                 self.assertEqual(target.read_text().count(installer.START), 1)

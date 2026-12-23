@@ -1,6 +1,6 @@
 # Independent reliability and engineering improvement — Devin
 
-Integration baseline `9e3ded7` includes M24 and the launcher rename. The cloud run used Ubuntu, Python 3.12 and the pinned dependencies. All 90 original tests passed before changes. The revised suite passed 97 tests plus a separate offscreen Qt lifecycle run.
+Integration baseline `9e3ded7` includes M24 and the launcher rename. The cloud run used Ubuntu, Python 3.12 and the pinned dependencies. All 90 original tests passed before changes. The revised suite passed 98 tests plus a separate offscreen Qt lifecycle run. Follow-up cases cover retrying a failed workflow save and byte-exact CRLF rollback.
 
 ## Ranked findings and changes
 
