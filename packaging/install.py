@@ -35,7 +35,17 @@ def remove_block(text):
     if END not in rest:
         raise RuntimeError("Invalid managed bindings block order")
     _, after = rest.split(END, 1)
-    return before.rstrip() + "\n" + after.lstrip("\n")
+    # Remove only the managed separator and the end marker's line break.
+    if before.endswith("\r\n\r\n"):
+        before = before[:-2]
+    elif before.endswith("\n\n"):
+        before = before[:-1]
+    return before + after.removeprefix("\r\n" if after.startswith("\r\n") else "\n")
+
+
+def personal_bindings(path):
+    with path.open(encoding="utf-8", newline="") as stream:
+        return remove_block(stream.read())
 
 
 def write(path, content):
@@ -70,11 +80,15 @@ def setup():
         raise RuntimeError("Launcher path already occupied")
     # Atomic replacement must update the dotfile, preserving any user-managed link.
     bindings = BINDINGS.resolve(strict=True)
-    original = remove_block(bindings.read_text())
+    original = personal_bindings(bindings)
     directory = backup_integration()
     backup = directory / BINDINGS.name
     block = (ROOT / "packaging/omarchy-dive.lua").read_text()
-    write(bindings, original.rstrip() + "\n\n" + block)
+    newline = "\r\n" if original.endswith("\r\n") else "\n"
+    if original and not original.endswith("\n"):
+        original += newline
+    separator = newline if original else ""
+    write(bindings, original + separator + block.replace("\n", newline))
     try:
         call("hyprctl", "reload")
         errors = subprocess.check_output(["hyprctl", "configerrors"], text=True).strip()
@@ -103,7 +117,7 @@ def setup():
 
 def uninstall():
     bindings = BINDINGS.resolve(strict=True) if BINDINGS.exists() else None
-    original = remove_block(bindings.read_text()) if bindings else None
+    original = personal_bindings(bindings) if bindings else None
     backup_integration()
     subprocess.run(
         ["systemctl", "--user", "disable", "--now", "omarchy-dive.service"], check=False
