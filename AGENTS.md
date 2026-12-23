@@ -1,4 +1,4 @@
-# Omarchy Dive
+# omadive
 Build a local native Wayland desktop assistant using the existing Strata instance. Read STATUS.md, TASKS.md, PROJECT.md and DECISIONS.md on resumption. TECHNICAL.md is the private supplied infrastructure reference.
 - Keep upstream Localdive attribution and license; adapt only relevant components.
 - Never change Strata, Pi or Paseo defaults, weights, memory safeguards or context. Use the authenticated loopback alias and idle-aware manual quantization switching.

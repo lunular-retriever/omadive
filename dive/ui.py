@@ -65,7 +65,7 @@ def global_hold_marker():
 class Assistant(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Omarchy Dive")
+        self.setWindowTitle("omadive")
         self.setWindowFlags(Qt.WindowType.Tool | Qt.WindowType.WindowStaysOnTopHint)
         self.resize(600, 480)
         self.setObjectName("assistant")
@@ -140,7 +140,7 @@ class Assistant(QWidget):
         self.hide_button.setToolTip("Hide")
         self.hide_button.clicked.connect(self.hide_assistant)
         top = QHBoxLayout()
-        title = QLabel("◈  Dive")
+        title = QLabel("◈  omadive")
         title.setObjectName("brand")
         top.addWidget(title)
         top.addStretch()
@@ -210,7 +210,7 @@ class Assistant(QWidget):
             | Qt.WindowType.WindowDoesNotAcceptFocus
             | Qt.WindowType.WindowStaysOnTopHint,
         )
-        self.compact.setWindowTitle("Omarchy Dive Compact")
+        self.compact.setWindowTitle("omadive Compact")
         self.compact.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, QApplication.platformName() == "wayland")
         self.presentation_retry = 0.0
         self.bar_monitor = ""
@@ -296,7 +296,7 @@ class Assistant(QWidget):
             "audio-input-microphone", self.style().standardIcon(QStyle.StandardPixmap.SP_MediaVolume)
         )
         self.tray = QSystemTrayIcon(self.tray_idle_icon, self)
-        self.tray.setToolTip("Dive · microphone off")
+        self.tray.setToolTip("omadive · microphone off")
         menu = QMenu()
         menu.addAction("Show / hide", self.toggle)
         menu.addAction("Start / end conversation", self.toggle_conversation)
@@ -419,7 +419,7 @@ class Assistant(QWidget):
         if self.busy or self.recording or self.conversation:
             return
         dialog = QDialog(self)
-        dialog.setWindowTitle("Omarchy Dive settings")
+        dialog.setWindowTitle("omadive settings")
         form = QFormLayout(dialog)
         language = QComboBox()
         language.addItems(["en", "de"])
@@ -1252,7 +1252,7 @@ class Assistant(QWidget):
             except Exception as exc:
                 if not generation.is_set():
                     request_task.status = "error"
-                    result = "Request failed: " + type(exc).__name__ + ". Check Dive diagnostics and try again."
+                    result = "Request failed: " + type(exc).__name__ + ". Check omadive diagnostics and try again."
                     post("text", "\n" + result)
             finally:
                 if generation.is_set() and request_task.status == "running":
@@ -1830,7 +1830,7 @@ class Assistant(QWidget):
                 Qt.TextElideMode.ElideRight, 235 if self.conversation else 245))
         else:
             self.compact_status.setText(f"{prefix} · {state[:55]}")
-        self.tray.setToolTip("Dive · microphone on" if microphone_on else "Dive · microphone off")
+        self.tray.setToolTip("omadive · microphone on" if microphone_on else "omadive · microphone off")
         self.tray.setIcon(self.tray_mic_icon if microphone_on else self.tray_idle_icon)
         if self.conversation:
             self.status.setText(f"{mic}{prefix} · {state[:55]}")

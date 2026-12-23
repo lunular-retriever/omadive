@@ -36,7 +36,7 @@ class SettingsTests(unittest.TestCase):
             bindings = root / 'bindings.lua'
             bindings.write_text('-- personal binding\n')
             units = root / 'units'
-            launcher = root / 'bin' / 'omarchy-dive'
+            launcher = root / 'bin' / 'omadive'
             application = root / 'applications' / 'omarchy-dive.desktop'
             state = root / 'state'
             personal = root / 'settings.json'
@@ -50,6 +50,8 @@ class SettingsTests(unittest.TestCase):
                 self.assertEqual(first.count(installer.START), 1)
                 self.assertEqual(first.count(installer.END), 1)
                 self.assertTrue(launcher.is_symlink())
+                self.assertEqual(launcher.resolve(), installer.ROOT / "omadive")
+                self.assertIn("Exec=omadive toggle", application.read_text())
                 backups = list(state.glob('integration-*'))
                 self.assertEqual(len(backups), 2)
                 self.assertTrue(any((backup / 'omarchy-dive.service').is_file() for backup in backups))

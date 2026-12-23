@@ -16,7 +16,7 @@ STATE = (
 )
 UNIT = CONFIG / "systemd/user"
 BINDINGS = CONFIG / "hypr/bindings.lua"
-BIN = Path.home() / ".local/bin/omarchy-dive"
+BIN = Path.home() / ".local/bin/omadive"
 APPLICATION = Path.home() / ".local/share/applications/omarchy-dive.desktop"
 START = "-- BEGIN OMARCHY DIVE"
 END = "-- END OMARCHY DIVE"
@@ -66,7 +66,7 @@ def backup_integration():
 def setup():
     if not BINDINGS.is_file():
         raise RuntimeError(f"Missing Omarchy bindings: {BINDINGS}")
-    if (BIN.exists() or BIN.is_symlink()) and BIN.resolve() != ROOT / "omarchy-dive":
+    if (BIN.exists() or BIN.is_symlink()) and BIN.resolve() != ROOT / "omadive":
         raise RuntimeError("Launcher path already occupied")
     original = remove_block(BINDINGS.read_text())
     directory = backup_integration()
@@ -89,10 +89,10 @@ def setup():
         )
     BIN.parent.mkdir(parents=True, exist_ok=True)
     if not BIN.exists():
-        BIN.symlink_to(ROOT / "omarchy-dive")
+        BIN.symlink_to(ROOT / "omadive")
     write(
         APPLICATION,
-        "[Desktop Entry]\nType=Application\nName=Omarchy Dive\nExec=omarchy-dive toggle\nIcon=computer\nTerminal=false\nCategories=Utility;\n",
+        "[Desktop Entry]\nType=Application\nName=omadive\nExec=omadive toggle\nIcon=computer\nTerminal=false\nCategories=Utility;\n",
     )
     call("systemctl", "--user", "daemon-reload")
     call("systemctl", "--user", "start", "omarchy-dive.service")
@@ -116,8 +116,9 @@ def uninstall():
         APPLICATION,
     ):
         path.unlink(missing_ok=True)
-    if BIN.is_symlink() and BIN.resolve() == ROOT / "omarchy-dive":
-        BIN.unlink()
+    for launcher in (BIN, BIN.with_name("omarchy-dive")):
+        if launcher.is_symlink() and launcher.resolve() == ROOT / "omadive":
+            launcher.unlink()
     call("systemctl", "--user", "daemon-reload")
     call("hyprctl", "reload")
     call("hyprctl", "configerrors")

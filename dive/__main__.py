@@ -10,7 +10,7 @@ from dive.task import TaskState, history_window
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Omarchy Dive text assistant")
+    parser = argparse.ArgumentParser(description="omadive text assistant")
     parser.add_argument(
         "--desktop", action="store_true", help="Enable read-only desktop tools"
     )
