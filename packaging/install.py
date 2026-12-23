@@ -68,18 +68,20 @@ def setup():
         raise RuntimeError(f"Missing Omarchy bindings: {BINDINGS}")
     if (BIN.exists() or BIN.is_symlink()) and BIN.resolve() != ROOT / "omadive":
         raise RuntimeError("Launcher path already occupied")
-    original = remove_block(BINDINGS.read_text())
+    # Atomic replacement must update the dotfile, preserving any user-managed link.
+    bindings = BINDINGS.resolve(strict=True)
+    original = remove_block(bindings.read_text())
     directory = backup_integration()
     backup = directory / BINDINGS.name
     block = (ROOT / "packaging/omarchy-dive.lua").read_text()
-    write(BINDINGS, original.rstrip() + "\n\n" + block)
+    write(bindings, original.rstrip() + "\n\n" + block)
     try:
         call("hyprctl", "reload")
         errors = subprocess.check_output(["hyprctl", "configerrors"], text=True).strip()
         if errors:
             raise RuntimeError(errors)
     except Exception:
-        shutil.copy2(backup, BINDINGS)
+        write(bindings, backup.read_text())
         call("hyprctl", "reload")
         raise
     for name in ("omarchy-dive.service", "omarchy-dive-grounding.service"):
@@ -100,7 +102,8 @@ def setup():
 
 
 def uninstall():
-    original = remove_block(BINDINGS.read_text()) if BINDINGS.exists() else None
+    bindings = BINDINGS.resolve(strict=True) if BINDINGS.exists() else None
+    original = remove_block(bindings.read_text()) if bindings else None
     backup_integration()
     subprocess.run(
         ["systemctl", "--user", "disable", "--now", "omarchy-dive.service"], check=False
@@ -108,8 +111,8 @@ def uninstall():
     subprocess.run(
         ["systemctl", "--user", "stop", "omarchy-dive-grounding.service"], check=False
     )
-    if BINDINGS.exists():
-        write(BINDINGS, original)
+    if bindings:
+        write(bindings, original)
     for path in (
         UNIT / "omarchy-dive.service",
         UNIT / "omarchy-dive-grounding.service",
