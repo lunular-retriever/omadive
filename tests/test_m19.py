@@ -13,7 +13,7 @@ from dive.grounding import Target
 from dive.guidance import GuidedSession
 from dive.memory import Memory, adapt_workflow, invocation
 from dive.planner import respond, ACTION_TOOLS
-from dive.session import delegation, correction, command
+from dive.session import delegation, correction, command, question
 from dive.task import TaskState
 
 
@@ -36,6 +36,9 @@ class SteeringTests(unittest.TestCase):
         self.assertTrue(correction("Don't open the browser."))
         self.assertEqual(command("I'll do the rest myself."), 'takeover')
         self.assertEqual(command('Continue from here.'), 'resume')
+        self.assertEqual(command("That's enough."), 'end')
+        self.assertTrue(question("That one."))
+        self.assertIsNone(delegation("That one.", self.guide))
 
     def test_delegation_cannot_mutate_another_control_or_reuse_step(self):
         task = TaskState(guidance=self.guide, delegation=delegation('Disable this option', self.guide))

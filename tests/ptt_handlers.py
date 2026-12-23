@@ -16,6 +16,8 @@ class FakeVoice:
     def start(self):self.open=True
     def stop(self):self.open=False;self.stops+=1
     def take_audio(self):self.open=False;return ['synthetic']
+    def poll_ptt_preview(self):pass
+    def partial_text(self):return ''
     def transcribe(self,audio):assert audio==['synthetic'];return 'Test voice'
 window.voice=FakeVoice()
 window.busy=True

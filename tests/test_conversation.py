@@ -1,7 +1,7 @@
 """Endpoint and spoken presentation regressions without an audio server."""
 import unittest
 import numpy as np
-from dive.conversation import Endpoint, session_command, spoken_sentences
+from dive.conversation import Endpoint, guided_followup, session_command, spoken_sentences
 
 
 class Detector:
@@ -28,11 +28,29 @@ class ConversationTests(unittest.TestCase):
         self.assertTrue(self.endpoint.speaking)
         self.assertEqual(self.feed(self.quiet, 20), [])
         self.assertEqual(self.feed(self.speech, 5), [])
-        turns = self.feed(self.quiet, 25)
+        self.assertEqual(self.feed(self.quiet, 25), [])
+        turns = self.feed(self.quiet, 8)
         self.assertEqual(len(turns), 1)
         self.assertTrue(np.array_equal(turns[0][0], self.quiet))
         self.assertFalse(self.endpoint.speaking)
         self.assertEqual(self.feed(self.quiet, 100), [])
+
+    def test_short_endpoint_and_long_hesitation(self):
+        self.feed(self.speech, 12)
+        self.assertEqual(self.feed(self.quiet, 20), [])
+        self.assertEqual(len(self.feed(self.quiet, 1)), 1)
+        self.feed(self.speech, 70)
+        self.assertEqual(self.feed(self.quiet, 30), [])
+        self.feed(self.speech, 8)
+        self.assertEqual(len(self.feed(self.quiet, 33)), 1)
+
+    def test_incomplete_partial_only_extends_endpoint(self):
+        self.feed(self.speech, 34)
+        self.endpoint.note_partial("Could you explain?")
+        self.assertEqual(self.feed(self.quiet, 30), [])
+        self.feed(self.speech, 10)
+        self.endpoint.note_partial("Could you explain why?")
+        self.assertEqual(len(self.feed(self.quiet, 33)), 1)
 
     def test_short_accidental_sound_and_max_duration(self):
         self.feed(self.speech, 2)
@@ -48,7 +66,15 @@ class ConversationTests(unittest.TestCase):
         self.assertIsNone(session_command("Wait, what does that option actually do?"))
         self.assertIsNone(session_command("Stop playing music"))
 
+    def test_guided_homophone_is_read_only_and_contextual(self):
+        self.assertEqual(guided_followup("Y", "en", "Click 7."), "Why?")
+        self.assertEqual(guided_followup("Y", "en", ""), "Y")
+        self.assertEqual(guided_followup("Type Y", "en", "Click 7."), "Type Y")
+        self.assertEqual(guided_followup("Y", "de", "Klicke auf 7."), "Y")
+
     def test_spoken_answer_omits_markup(self):
+        self.assertEqual(spoken_sentences('One sentence. Another sentence.', 'en', limit=13),
+                         ['One sentence.', 'More details are in the window.'])
         self.assertEqual(spoken_sentences('**Open Settings.** Then click Audio.\n```json\n{}\n```', 'en'),
                          ['Open Settings.', 'Then click Audio.'])
         self.assertEqual(spoken_sentences('```json\n{}\n```', 'de'), ['Die Details stehen im Fenster.'])

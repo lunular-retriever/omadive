@@ -169,3 +169,16 @@ The earlier M8 IDs above refer to the already delivered app-launch hotfix.
 | M21.5 | Improve guided progression | Completed; Firefox menu to verified Settings instruction in 4.195s | M21.3–4 |
 | M21.6 | Integrate overlay exclusion and cancellation | Completed; Wayland thumbnail integrity and real takeover verified | M21.3 |
 | M21.7 | Focused before-and-after validation and deployment | Completed; deployed, browser and resources measured, comparable EasyEffects run unavailable | M21.2–6 |
+
+## M22 — Streaming speech and natural conversational interruption
+
+| ID | Task | Status | Depends |
+|---|---|---|---|
+| M22.1 | Assess existing audio architecture | Completed; installed Sherpa and PipeWire paths inspected | M21 |
+| M22.2 | Implement or evaluate incremental transcription | Implemented; bounded Whisper partial re-decodes, true streaming unavailable with current model | M22.1 |
+| M22.3 | Improve adaptive endpointing | Implemented; duration, hesitation and provisional incomplete-phrase handling | M22.1–2 |
+| M22.4 | Integrate proactive desktop context preparation | Implemented; generation-cancellable shared metadata preparation | M22.1 |
+| M22.5 | Evaluate echo-aware interruption and full-duplex operation | Digital WebRTC routing evaluated; physical acceptance pending; safe half-duplex retained | M22.1 |
+| M22.6 | Improve speech output responsiveness | Implemented; first-audio gate, guided synthesis preparation and bounded spoken replies | M22.1 |
+| M22.7 | Integrate session coordination and persistent overlay | Implemented; provisional/final text and unified interruption | M22.2–6 |
+| M22.8 | Focused acceptance validation and deployment | In progress | M22.2–7 |

@@ -33,6 +33,8 @@ class FakeVoice:
         self.playing = threading.Event()
         self.release = threading.Event()
         self.block_speech = False
+        self.block_synthesis = False
+        self.synthesizing = threading.Event()
         self.fail = False
 
     def start_conversation(self, silence):
@@ -45,6 +47,12 @@ class FakeVoice:
             raise RuntimeError('simulated disconnect')
         audio, self.audio = self.audio, None
         return audio
+
+    def partial_text(self):
+        return "Provisional text"
+
+    def poll_ptt_preview(self):
+        pass
 
     def close_conversation(self):
         self.open = False
@@ -62,8 +70,15 @@ class FakeVoice:
         assert not self.open
         return self.transcript
 
-    def speak(self, sentences):
+    def speak(self, sentences, *, permitted, before_play):
         for sentence in sentences:
+            if self.block_synthesis:
+                self.synthesizing.set()
+                while permitted() and self.block_synthesis:
+                    time.sleep(.005)
+                self.synthesizing.clear()
+            if not permitted() or not before_play():
+                return
             assert not self.open
             self.playing.set()
             if self.block_speech:
@@ -129,7 +144,32 @@ with patch('dive.ui.ensure_strata'), patch('dive.ui.StrataBrain', Brain), patch(
     utterance('Follow-up question')
     wait_for(lambda: voice.open and not window.busy)
     assert len(requests) == 2 and 'First question' in str(requests[1])
+    voice.block_synthesis = True
+    utterance('Preparing answer')
+    wait_for(lambda: voice.synthesizing.is_set() and voice.open)
+    assert voice.open and window.busy and not voice.playing.is_set()
+    obsolete = window.cancelled
+    voice.endpoint.speaking = True
+    window.poll_conversation()
+    assert obsolete.is_set() and voice.open
+    assert window.compact_query.toolTip().startswith("Partial:")
+    voice.block_synthesis = False
+    voice.endpoint.speaking = False
+    utterance('Wait')
+    wait_for(lambda: voice.open and not window.busy)
+    assert len(requests) == 3 and not voice.playing.is_set()
+    # A typed redirection also discards a live provisional voice instruction.
+    voice.endpoint.speaking = True
+    window.poll_conversation()
+    assert window.compact_query.toolTip().startswith("Partial:")
+    window.start_request("What is the current state?")
+    wait_for(lambda: voice.open and not window.busy)
+    assert len(requests) == 4 and next(
+        entry["content"] for entry in reversed(requests[-1]) if entry["role"] == "user"
+    ) == "What is the current state?"
+    assert not window.compact_query.toolTip().startswith("Partial:")
     voice.block_speech = True
+    voice.release.clear()
     utterance('Long answer')
     wait_for(voice.playing.is_set)
     assert not voice.open  # own TTS cannot reach the conversational detector
@@ -139,7 +179,7 @@ with patch('dive.ui.ensure_strata'), patch('dive.ui.StrataBrain', Brain), patch(
     window.end_ptt()
     wait_for(lambda: voice.open and not window.busy)
     print(f'Simulated PTT interruption/handoff: {time.monotonic() - start:.2f}s')
-    assert len(requests) == 3
+    assert len(requests) == 5
     voice.block_speech = False
     window.mode.setCurrentText('Action')
     utterance('Staged action')
@@ -155,7 +195,7 @@ with patch('dive.ui.ensure_strata'), patch('dive.ui.StrataBrain', Brain), patch(
     voice.endpoint.speaking = False
     utterance('Stop doing that')
     wait_for(lambda: voice.open and not window.busy)
-    assert len(requests) == 4 and not queued_action.is_set()
+    assert len(requests) == 6 and not queued_action.is_set()
     window.mode.setCurrentText('Guidance')
     session = GuidedSession('Configure setting', {'address': '0x1'})
     window.task.guidance = session

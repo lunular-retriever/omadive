@@ -58,3 +58,7 @@ One Qt interaction coordinator owns pending input, temporary authorization, paus
 ## M20 persistent graphical presentation
 
 A single managed Quickshell child renders the interactive compact assistant bar and click-through annotation/response layer. The Python Qt controller owns session state and forwards sequence-numbered bounded snapshots over an ephemeral private local socket. Native click delivery and verification remain in the existing planner and desktop backend. Visual capture temporarily clears both surfaces, including during scoped guidance observations; the Qt conversation, settings and shortcut handling remain available.
+
+## M22 conversational speech
+
+Whisper Small remains the authoritative local bilingual recognizer. Bounded offline decoding of real in-progress audio provides provisional overlay text and early model warmup; complete-utterance recognition alone enters the interaction coordinator. Adaptive Silero endpointing accounts for short speech and pauses, and confirmed speech prepares inexpensive generation-scoped desktop metadata. Verified responses synthesize while capture remains active until the first audio block is ready. Playback remains half-duplex with PTT interruption; speech onset can supersede earlier reasoning or pending input, including during synthesis preparation. Scoped WebRTC digital routing was assessed, with physical echo handling still requiring acceptance.

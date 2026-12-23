@@ -13,7 +13,7 @@ def command(text):
         return 'pause'
     if re.match(r"^(?:stop (?:clicking|typing|moving the mouse|acting|using the mouse)|don t click anymore|do not click anymore|let me (?:handle|do)|i ll do|i will do|my control|switch to guidance|take over manually|ich übernehme)\b", value):
         return 'takeover'
-    if value in {'stop', 'cancel', 'stop doing that', 'cancel the task', 'stop the task', 'end guidance', 'stop guiding me', 'end the task', 'please stop', 'stopp', 'abbrechen'}:
+    if value in {'stop', 'cancel', 'stop doing that', 'cancel the task', 'stop the task', 'end guidance', 'stop guiding me', 'end the task', 'please stop', 'that s enough', 'that is enough', 'stopp', 'abbrechen', 'das reicht'}:
         return 'end'
     return None
 
@@ -31,7 +31,8 @@ def informational(request):
 
 
 def question(text):
-    return informational(text) or bool(re.match(r"\s*(?:wait[, ]+)?(?:explain|what|why|which|where|how|was|warum|wie|wo|erkläre)\b", text, re.I))
+    reference = " ".join(re.findall(r"\w+", text.casefold()))
+    return reference in {"that one", "this one", "das da", "den da"} or informational(text) or bool(re.match(r"\s*(?:wait[, ]+)?(?:explain|what|why|which|where|how|was|warum|wie|wo|erkläre)\b", text, re.I))
 
 
 @dataclass(frozen=True)

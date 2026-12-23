@@ -68,9 +68,10 @@ class DesktopContext:
         try:
             active = desktop.hypr('activewindow')
             if external(active):
-                if self.previous != active['address']:
-                    self.previous = active['address']
-                    self._cached_revision = -1
+                with self._lock:
+                    if self.previous != active['address']:
+                        self.previous = active['address']
+                        self._cached_revision = -1
             elif self.previous is None:
                 with self._lock:
                     address = self._active_address
@@ -80,11 +81,17 @@ class DesktopContext:
             pass
         return self.previous
 
-    def snapshot(self, refresh=False):
+    def discard_metadata(self):
+        with self._lock:
+            self._snapshot = None
+            self._cached_revision = -1
+
+    def snapshot(self, refresh=False, cancelled=None):
         with self._lock:
             revision = self._revision
-        if self._event_connected and not refresh and self._snapshot is not None and revision == self._cached_revision:
-            return self._snapshot
+            previous_address = self.previous
+            if self._event_connected and not refresh and self._snapshot is not None and revision == self._cached_revision:
+                return self._snapshot
         try:
             windows = [describe(w) for w in desktop.windows() if external(w)]
             active = describe(desktop.hypr('activewindow'))
@@ -92,7 +99,7 @@ class DesktopContext:
             for window in windows:
                 window['visible'] = desktop.visible_window(window, monitors)
             windows.sort(key=lambda w: not w['visible'])
-            previous = next((w for w in windows if w['address'] == self.previous), None)
+            previous = next((w for w in windows if w['address'] == previous_address), None)
             result = {
                 'workspace': next((m['activeWorkspace']['id'] for m in monitors if m['focused']), None),
                 'active_window': active,
@@ -103,6 +110,8 @@ class DesktopContext:
             }
         except (OSError, RuntimeError, ValueError, desktop.subprocess.SubprocessError):
             return {'error': 'Desktop context unavailable'}
-        self._cached_revision = revision
-        self._snapshot = result
+        with self._lock:
+            if revision == self._revision and previous_address == self.previous and not (cancelled and cancelled.is_set()):
+                self._cached_revision = revision
+                self._snapshot = result
         return result

@@ -1,6 +1,7 @@
 """Focused regressions for contextual routing, state and exact visual labels."""
 
 import unittest
+from threading import Event
 from unittest.mock import patch
 from PIL import Image
 
@@ -12,6 +13,20 @@ from dive.task import TaskState, budget_for, SIMPLE, ORDINARY
 
 
 class ContextTests(unittest.TestCase):
+    def test_cancelled_preparation_cannot_publish_metadata(self):
+        manager = DesktopContext()
+        manager._event_connected = True
+        cancelled = Event()
+        with patch("dive.desktop.windows", return_value=[]), patch("dive.desktop.hypr", side_effect=[{}, []]):
+            cancelled.set()
+            manager.snapshot(cancelled=cancelled)
+            self.assertIsNone(manager._snapshot)
+        with patch("dive.desktop.windows", return_value=[]), patch("dive.desktop.hypr", side_effect=[{}, []]):
+            result = manager.snapshot()
+            self.assertIs(manager.snapshot(), result)
+            manager.discard_metadata()
+            self.assertIsNone(manager._snapshot)
+
     def test_activation_preserves_previous_application(self):
         manager = DesktopContext()
         with patch("dive.desktop.hypr", return_value={"address": "0x1", "class": "papers"}):

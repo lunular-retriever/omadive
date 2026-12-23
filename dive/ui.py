@@ -41,7 +41,7 @@ from dive.task import TaskState, history_window
 from dive.guidance import GuidedSession, requested, sample, fingerprint
 from dive.reasoning import StrataBrain, ensure_strata
 from dive.voice import Voice
-from dive.conversation import session_command, spoken_sentences
+from dive.conversation import guided_followup, session_command, spoken_sentences
 from dive.session import Interaction, command as steering_command, correction, delegation, question
 
 CONFIG = (
@@ -107,6 +107,7 @@ class Assistant(QWidget):
         self.conversation_speaking = False
         self.conversation_utterance = False
         self.conversation_reasoning = False
+        self.voice_preparation = None
         self.conversation_last = 0.0
         self.conversation_resume = 0.0
         self.speech_disabled = threading.Event()
@@ -449,6 +450,7 @@ class Assistant(QWidget):
         endpoint.setSingleStep(100)
         endpoint.setValue(self.settings["endpoint_ms"])
         endpoint.setSuffix(" ms")
+        endpoint.setToolTip("Base silence duration; short utterances can end sooner and pauses in longer speech extend it.")
         form.addRow("End-of-speech silence", endpoint)
         save = QPushButton("Save")
         save.clicked.connect(dialog.accept)
@@ -991,7 +993,7 @@ class Assistant(QWidget):
             if control == "takeover":
                 self.takeover()
                 return
-            if self.busy or self.recording or self.conversation_speaking:
+            if self.busy or self.recording or self.conversation_speaking or self.pending_transcription:
                 self.cancel(preserve_guidance=True, preserve_conversation=True)
                 self.interaction.pending = text
                 self.interaction.paused = True
@@ -1077,7 +1079,7 @@ class Assistant(QWidget):
         if not automatic:
             self.append_text("You  " + text + "\n\n")
         self.preview_text = ""
-        self.elide_preview(self.compact_query, session.objective if guided else "You: " + text)
+        self.elide_preview(self.compact_query, session.objective if automatic and guided else "You: " + text)
         self.elide_preview(self.compact_response, "")
         self.compact_response.hide()
         self.compact.setFixedHeight(90)
@@ -1123,6 +1125,7 @@ class Assistant(QWidget):
             pending = ""
             guided_point = None
             verified_reply = ""
+            speech_enqueued_at = None
             try:
                 ensure_strata(generation)
                 if generation.is_set():
@@ -1139,15 +1142,33 @@ class Assistant(QWidget):
 
                     def say():
                         try:
-                            self.voice.speak(sentences())
+                            def permitted():
+                                return not generation.is_set() and not speech_disabled.is_set()
+
+                            def before_play():
+                                ready = threading.Event()
+                                post("speech_ready", generation, speech_disabled, ready)
+                                while permitted() and not ready.wait(.05):
+                                    pass
+                                return permitted() and ready.is_set()
+
+                            self.voice.speak(sentences(), permitted=permitted, before_play=before_play)
                             if self.voice.first_audio:
                                 print(f"Voice first audio after request: {self.voice.first_audio - request_started:.2f}s", flush=True)
+                                player = self.voice.player
+                                if speech_enqueued_at and player.ready_at and player.gate_at:
+                                    print(
+                                        f"Voice output stages: answer {speech_enqueued_at-request_started:.3f}s; "
+                                        f"first synthesis {player.ready_at-speech_enqueued_at:.3f}s; "
+                                        f"capture gate {player.gate_at-player.ready_at:.3f}s; "
+                                        f"device audio {self.voice.first_audio-player.gate_at:.3f}s",
+                                        flush=True,
+                                    )
                         except Exception as exc:
                             post("status", "Speech error: " + str(exc)[:100])
 
-                    if not guided:
-                        speech_thread = threading.Thread(target=say, daemon=True)
-                        speech_thread.start()
+                    speech_thread = threading.Thread(target=say, daemon=True)
+                    speech_thread.start()
 
                 def chunk(value):
                     nonlocal pending
@@ -1223,23 +1244,11 @@ class Assistant(QWidget):
                 if not generation.is_set():
                     verified_reply = result
                 if speak and not generation.is_set() and not speech_disabled.is_set() and pending:
-                    # Only the GUI owns the microphone. Wait until it has closed
-                    # capture (or cancelled this request on a detected interruption).
-                    ready = threading.Event()
-                    post("speech_ready", generation, ready)
-                    while not ready.wait(0.05):
-                        if generation.is_set() or speech_disabled.is_set():
-                            break
-                    if generation.is_set() or speech_disabled.is_set():
-                        return
-                    if guided:
-                        speech_thread = threading.Thread(target=say, daemon=True)
-                        speech_thread.start()
-                    if pending:
-                        for sentence in spoken_sentences(pending, language):
-                            speech_queue.put(sentence)
-                    speech_queue.put(None)
-                    post("status", "Speaking")
+                    # The output worker gates the first synthesized audio on
+                    # microphone closure. Until then speech can still redirect.
+                    speech_enqueued_at = time.monotonic()
+                    for sentence in spoken_sentences(pending, language, limit=520 if self.conversation and not guided else 800):
+                        speech_queue.put(sentence)
             except Exception as exc:
                 if not generation.is_set():
                     post("text", "\nError: " + str(exc)[:250])
@@ -1258,13 +1267,14 @@ class Assistant(QWidget):
 
         threading.Thread(target=work, daemon=True).start()
 
-    def speech_ready(self, generation, ready):
-        if generation is self.cancelled and not generation.is_set():
+    def speech_ready(self, generation, speech_disabled, ready):
+        if generation is self.cancelled and not generation.is_set() and not speech_disabled.is_set():
             if self.conversation_capture:
                 self.poll_conversation()
             if not generation.is_set():
                 self.conversation_reasoning = False
-                self.pause_conversation_capture()
+                if self.pause_conversation_capture():
+                    self.set_status("Speaking")
         ready.set()
 
     def finish(self, text, verified_reply=""):
@@ -1407,6 +1417,9 @@ class Assistant(QWidget):
 
     def cancel(self, preserve_guidance=False, preserve_conversation=False):
         self.cancelled.set()
+        self.stop_voice_preparation()
+        if self.compact_query.toolTip().startswith("Partial:"):
+            self.elide_preview(self.compact_query, "")
         self.desktop_context.end(self.cancelled)
         self.desktop_context.watch()
         if self.task.guidance:
@@ -1510,6 +1523,29 @@ class Assistant(QWidget):
             print("Conversation microphone closed", flush=True)
         return True
 
+    def stop_voice_preparation(self, discard=True):
+        if self.voice_preparation:
+            self.voice_preparation.set()
+            self.voice_preparation = None
+            if discard:
+                self.desktop_context.discard_metadata()
+
+    def prepare_voice_context(self):
+        self.stop_voice_preparation()
+        preparation = self.voice_preparation = threading.Event()
+
+        def prepare():
+            started = time.monotonic()
+            try:
+                with desktop.cancellable(preparation):
+                    self.desktop_context.snapshot(cancelled=preparation)
+                if not preparation.is_set():
+                    print(f"Voice context preparation: {time.monotonic() - started:.3f}s", flush=True)
+            except RuntimeError:
+                pass
+
+        threading.Thread(target=prepare, daemon=True).start()
+
     def end_conversation(self):
         if not self.conversation:
             return
@@ -1535,6 +1571,8 @@ class Assistant(QWidget):
         self.conversation_muted = not self.conversation_muted
         if self.conversation_muted:
             self.pause_conversation_capture()
+            self.stop_voice_preparation()
+            self.elide_preview(self.compact_query, "")
         self.conversation_last = time.monotonic()
         self.update_conversation_buttons()
         self.set_status("Microphone muted" if self.conversation_muted else "Microphone resuming")
@@ -1568,10 +1606,13 @@ class Assistant(QWidget):
             speaking = self.voice.endpoint.speaking
             if (speaking or audio) and not self.conversation_speaking:
                 self.conversation_speaking = True
+                self.elide_preview(self.compact_query, "")
                 if self.busy:
                     # Prevent the old planner from submitting any further input.
                     # Keep this microphone stream and its pre-roll until endpointing.
                     self.cancelled.set()
+                    self.interaction.pending = None
+                    self.desktop_context.end(self.cancelled)
                     self.interaction.paused = True
                     self.guide_timer.stop()
                     if self.task.guidance:
@@ -1580,7 +1621,12 @@ class Assistant(QWidget):
                     if self.confirm_dialog:
                         self.confirm_dialog.reject()
                     print("Conversation interrupted reasoning", flush=True)
-                self.set_status("User speaking")
+                self.prepare_voice_context()
+                self.set_status("Interrupted · user speaking" if self.busy else "User speaking")
+            if speaking:
+                partial = self.voice.partial_text()
+                if partial:
+                    self.elide_preview(self.compact_query, "Partial: " + partial)
             if audio is not None:
                 self.conversation_speaking = False
                 if audio:
@@ -1596,6 +1642,8 @@ class Assistant(QWidget):
                     else:
                         self.begin_transcription()
                 else:
+                    self.stop_voice_preparation()
+                    self.elide_preview(self.compact_query, "")
                     self.set_status("Listening")
         except Exception as exc:
             self.cancel(preserve_guidance=True)
@@ -1628,16 +1676,7 @@ class Assistant(QWidget):
             self.preview_text = ""
             self.voice.start()
             self.recording = True
-            preparation = self.cancelled
-
-            def prepare_context():
-                try:
-                    with desktop.cancellable(preparation):
-                        self.desktop_context.snapshot()
-                except RuntimeError:
-                    pass
-
-            threading.Thread(target=prepare_context, daemon=True).start()
+            self.prepare_voice_context()
             self.hold_marker = hold_marker
             self.record_started = time.monotonic()
             self.record_limit.start(30000)
@@ -1684,6 +1723,7 @@ class Assistant(QWidget):
         self.busy = True
         generation = self.cancelled
         self.show_compact("Transcribing")
+        self.elide_preview(self.compact_query, "")
         started = time.monotonic()
         print("Voice transcription started", flush=True)
 
@@ -1699,7 +1739,7 @@ class Assistant(QWidget):
         threading.Thread(target=work, daemon=True).start()
 
     def recognized(self, text):
-        print(f"PTT transcription finished; speech detected={bool(text)}; cancelled={self.cancelled.is_set()}", flush=True)
+        print(f"Voice transcription finished; speech detected={bool(text)}; cancelled={self.cancelled.is_set()}", flush=True)
         self.busy = False
         if self.interaction.pending is not None:
             pending, self.interaction.pending = self.interaction.pending, None
@@ -1712,13 +1752,20 @@ class Assistant(QWidget):
             return
         if self.recording:
             return
+        self.stop_voice_preparation(discard=not bool(text))
         if text:
+            self.elide_preview(self.compact_query, "You: " + text)
             if self.conversation:
                 self.conversation_last = time.monotonic()
                 if re.fullmatch(r"[\[(]\s*(?:music|noise|silence|musik|geräusch)\s*[\])]", text.strip(), re.I):
                     return
             if self.settings["auto_submit"] or self.conversation_utterance:
-                self.start_request(text)
+                interpreted = text
+                if self.conversation_utterance and self.task.guidance:
+                    interpreted = guided_followup(text, self.settings["language"], self.task.guidance.instruction)
+                self.start_request(interpreted)
+                if interpreted != text:
+                    self.elide_preview(self.compact_query, f"Recognized: {text} · question: {interpreted}")
             else:
                 self.restore()
                 self.input.setText(text)
@@ -1838,6 +1885,10 @@ class Assistant(QWidget):
             # Recover a lost socket message or a release racing microphone startup.
             self.end_ptt("hold marker released")
         if self.recording or self.conversation_capture:
+            if self.recording:
+                self.voice.poll_ptt_preview()
+                if partial := self.voice.partial_text():
+                    self.elide_preview(self.compact_query, "Partial: " + partial)
             height = min(7, int(self.voice.level * 70) + 1)
             glyphs = "▁▂▃▄▅▆▇█"
             self.wave.setText(
