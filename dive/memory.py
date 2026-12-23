@@ -768,19 +768,25 @@ def run_workflow(store, definition, action, confirm, cancelled, task, on_status,
                         apply('workspace', {'number': str(number)})
                 elif kind == 'media':
                     apply('media', {'player': step['application'], 'operation': step['state']})
-            # Verify all placement outcomes again, including earlier steps.
-            for step in resolved:
-                if step['kind'] in {'app', 'directory', 'file'} and not any(satisfied(w, step) for w in matches(step)):
-                    raise RuntimeError('Final placement not satisfied for ' + step.get('location', step.get('application')))
-                if step['kind'] == 'media':
-                    status = desktop.resolve_player(step['application'])['status']
-                    if status not in ({'Playing'} if step['state'] == 'play' else {'Paused', 'Stopped'}):
-                        raise RuntimeError('Final playback state was not observed')
             if focused:
                 if desktop.hypr('activewindow').get('address') != focused:
                     apply('focus', {'address': focused})
             elif final_focus is not None and desktop.current_workspace() != final_focus:
                 apply('workspace', {'number': str(final_focus)})
+            # Focus can itself change placement. Verify after the last mutation.
+            for step in resolved:
+                desktop.check_cancelled()
+                if step['kind'] in {'app', 'directory', 'file'} and not any(
+                    satisfied(w, step) and (not step.get('focus') or w['address'] == focused)
+                    for w in matches(step)
+                ):
+                    raise RuntimeError('Final placement not satisfied for ' + step.get('location', step.get('application')))
+                if step['kind'] == 'media':
+                    status = desktop.resolve_player(step['application'])['status']
+                    if status not in ({'Playing'} if step['state'] == 'play' else {'Paused', 'Stopped'}):
+                        raise RuntimeError('Final playback state was not observed')
+            if focused and desktop.hypr('activewindow').get('address') != focused:
+                raise RuntimeError('Preferred window lost focus')
             if final_focus is not None and desktop.current_workspace() != final_focus:
                 raise RuntimeError('Preferred window conflicts with final workspace focus')
             desktop.check_cancelled()
