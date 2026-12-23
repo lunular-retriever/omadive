@@ -322,6 +322,13 @@ def same_window(before, after):
     )
 
 
+def control_content(snapshot):
+    """Accessible content and state, excluding pointer/focus and geometry changes."""
+    return frozenset((item.get("role"), item.get("name"), item.get("checked"),
+                      item.get("selected"), item.get("expanded"))
+                     for item in snapshot.get("elements", []))
+
+
 def explicit_checked(objective, target, label):
     """Recognize explicit desired state attached to the named control."""
     if re.search(r"\b(?:don't|do not|never|not)\b", objective, re.I):
@@ -637,6 +644,7 @@ def _respond(
     failures = {}
     pending_states = {}
     scoped_state = None
+    scoped_controls_before = None
     pending_highlight = None
     pending_window = None
     pending_shot = None
@@ -1004,6 +1012,26 @@ def _respond(
                         if cancelled.is_set() or not observed or not observed['matches'] or observed['effect'] != 'state_control' or observed['state'] != 'satisfied':
                             raise ValueError("The requested delegated state was not independently observed")
                         scoped_state = None
+                    if (args['achieved'] and scope and not scope.remaining and scope.desired is None
+                            and 'click_target' in unverified and last_visual):
+                        # A pointer event or hover repaint is not evidence that the
+                        # delegated button responded. Corroborate the model's claim
+                        # with changed application content or a new scoped window.
+                        invalidate_observations()
+                        current = capture_screen(force=True)
+                        prior_shot = last_visual[0]
+                        controls = control_content(inspect_accessibility(current.window))
+                        changed_window = (current.window.get('address') != prior_shot.window.get('address')
+                                          and scope.guide.relevant(current.window)) if current.window else False
+                        changed_controls = bool(controls and scoped_controls_before and controls != scoped_controls_before)
+                        if not changed_window and not changed_controls:
+                            task.status = 'unverified'
+                            task.summary = "I sent the delegated click, but couldn't confirm the control responded. Please check the application."
+                            trace.emit("objective_verification", achieved=False, method="delegated_click_unconfirmed")
+                            if on_text:
+                                on_text(task.summary)
+                            yield task.summary
+                            return
                     visual_goal_verified = args['achieved']
                     if visual_goal_verified:
                         for visual_name in ('click_target', 'drag_targets', 'write_text', 'shortcut', 'scroll'):
@@ -1187,10 +1215,13 @@ def _respond(
                                 if (cancelled.is_set() or not same_window(shot, refreshed)
                                         or not target_unchanged(shot, refreshed, point)):
                                     raise ValueError("Cancelled or target appearance changed; locate again")
-                                if native_state:
-                                    live = accessibility_target(desktop.active_capture(refreshed), label)
-                                    if not live or live.checked != point.checked or (live.x, live.y) != (point.x, point.y):
+                                if native:
+                                    live = accessibility_target(desktop.active_capture(refreshed), label, fresh=True)
+                                    if (not live or live.checked != point.checked or live.role != point.role
+                                            or (live.x, live.y) != (point.x, point.y)):
                                         raise ValueError("Control state or geometry changed; observe again")
+                                if scope and not scope.remaining and scope.desired is None:
+                                    scoped_controls_before = control_content(inspect_accessibility(refreshed.window))
                                 active = desktop.hypr("activewindow")
                                 if any(active.get(k) != refreshed.window.get(k) for k in ("address", "at", "size", "workspace", "title")):
                                     raise ValueError("Active window changed before click; observe again")

@@ -73,6 +73,25 @@ class SteeringTests(unittest.TestCase):
             self.assertNotEqual(task.status, 'completed')
             self.assertNotEqual(reply, 'Done.')
 
+    def test_delegated_button_hover_is_not_verified_completion(self):
+        self.guide.objective = 'Click Breeze'
+        task = TaskState(guidance=self.guide, delegation=delegation('Click that for me', self.guide))
+        target = Target(50, 50, 'AT-SPI', 'Breeze', role='button')
+        calls = iter([
+            ('click_target', {'target': 'Breeze'}),
+            ('verify_outcome', {'achieved': True, 'evidence': 'The button was clicked', 'reply': 'Done.'}),
+        ])
+        def plan(*_):
+            name, args = next(calls, ('', {}))
+            return SimpleNamespace(content='Done.', tool_calls=[{'id': name, 'function': {'name': name, 'arguments': json.dumps(args)}}] if name else [])
+
+        controls = {'elements': [{'role': 'button', 'name': 'Breeze'}]}
+        with patch('dive.planner.locate', return_value=target), patch('dive.planner.accessibility_target', return_value=target), patch('dive.planner.inspect_accessibility', return_value=controls), patch('dive.planner.visual_change', return_value=True), patch('dive.desktop.hypr', return_value=self.window), patch('dive.desktop.click') as click:
+            reply = ''.join(respond(SimpleNamespace(stream_plan=plan), [{'role': 'system', 'content': ''}, {'role': 'user', 'content': 'Click that for me'}], True, capture_screen=lambda: self.shot, context=self.context, task=task))
+            click.assert_called_once()
+            self.assertEqual(task.status, 'unverified')
+            self.assertIn("couldn't confirm", reply)
+
     def test_cancelled_grounding_cannot_deliver_input(self):
         token = Event()
         task = TaskState(guidance=self.guide, delegation=delegation('Enable this option', self.guide))
