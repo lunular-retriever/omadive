@@ -127,3 +127,7 @@ Final scope clarification `8182119` requires accessible content corroboration wi
 ## Project rename
 
 Public project identity and launcher renamed to `omadive`. The existing checkout, service identifiers and data paths are retained for installation compatibility. Source changes are ready for setup/restart; live integration has not been reinstalled. All 90 unit tests passed.
+
+## Independent reliability review
+
+Cloud checks passed for dispatch identity, generation-bound approvals, streamed calls, workflow completion and linked bindings. Workstation acceptance is pending. See the [integration report and local prompt](docs/reliability-review.md).

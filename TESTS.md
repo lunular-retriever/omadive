@@ -351,3 +351,7 @@ Final scope guard `8182119` limits accessible content corroboration to the autho
 ## Project rename
 
 All 90 unit regressions passed, including repeated installer setup and removal with the new launcher and desktop entry. `bash -n omadive` and `git diff --check` passed. Live service reinstallation was not exercised.
+
+## Independent reliability review
+
+Ubuntu and Python 3.12, pinned dependencies. `bash tests/cloud.sh` passed 97 tests, launcher and bootstrap syntax checks, 24 Qt offscreen approval cycles, stale generation rejection and synthetic capture. [Reproduction, simulated failures and remaining workstation checks](docs/reliability-review.md).

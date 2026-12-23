@@ -209,3 +209,4 @@ The earlier M8 IDs above refer to the already delivered app-launch hotfix.
 | M24.8 | Final deployment and release checkpoint | Completed; implementation `8182119` deployed, healthy; human acceptance pending |
 
 | Naming | Rename public project and launcher to `omadive` | Completed in source; existing deployment compatible |
+| Review | [Independent reliability and engineering improvement — Devin](docs/reliability-review.md) | Cloud validation passed, local acceptance pending | M24, Naming |
