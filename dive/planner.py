@@ -1023,7 +1023,9 @@ def _respond(
                         controls = control_content(inspect_accessibility(current.window))
                         changed_window = (current.window.get('address') != prior_shot.window.get('address')
                                           and scope.guide.relevant(current.window)) if current.window else False
-                        changed_controls = bool(controls and scoped_controls_before and controls != scoped_controls_before)
+                        changed_controls = bool(current.window and scope.permits(current.window)
+                                                and controls and scoped_controls_before
+                                                and controls != scoped_controls_before)
                         if not changed_window and not changed_controls:
                             task.status = 'unverified'
                             task.summary = "I sent the delegated click, but couldn't confirm the control responded. Please check the application."
