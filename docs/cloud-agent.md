@@ -20,6 +20,8 @@ GitHub Actions uses the same entry point. It isolates XDG storage, unsets compos
 PYTHONPATH=upstream/src:tests python -m unittest test_agent_pipeline.AgentPipeline.test_launch_observe_move
 ```
 
+Individual pipeline scenarios also put their trace and SQLite workflow files in temporary storage.
+
 ## Building a scenario
 
 Start with tests/test_agent_pipeline.py. Keep all names and data synthetic.

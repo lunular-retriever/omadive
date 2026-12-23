@@ -71,7 +71,9 @@ def exercise(window, sim, takeover):
 
 
 with tempfile.TemporaryDirectory() as runtime:
-    os.environ.update(XDG_RUNTIME_DIR=runtime, XDG_CONFIG_HOME=runtime, QT_QPA_PLATFORM="offscreen")
+    os.environ.update(XDG_RUNTIME_DIR=runtime, XDG_CONFIG_HOME=runtime,
+                      XDG_STATE_HOME=str(Path(runtime, "state")),
+                      XDG_DATA_HOME=str(Path(runtime, "data")), QT_QPA_PLATFORM="offscreen")
     from dive.ui import Assistant
 
     app = QApplication([])

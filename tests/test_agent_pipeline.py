@@ -1,9 +1,11 @@
 """Deterministic model → planner → desktop → observation scenarios."""
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
+from unittest.mock import patch
 
 import httpx
 
@@ -14,6 +16,7 @@ from dive.planner import respond
 from dive.reasoning import StrataBrain
 from dive.session import delegation
 from dive.task import TaskState
+from dive.trace import trace_dir
 
 
 LAUNCH = ("launch", {"desktop_id": "Calculator"})
@@ -24,8 +27,9 @@ CLAIM = ("verify_outcome", {"achieved": True, "evidence": "The switch is on", "r
 
 class AgentPipeline(unittest.TestCase):
     def setUp(self):
-        directory = self.enterContext(TemporaryDirectory())
-        self.memory = Memory(Path(directory) / "memory.sqlite3")
+        self.directory = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=str(self.directory / "state")))
+        self.memory = Memory(self.directory / "memory.sqlite3")
         self.sim = self.enterContext(AgentFixture())
         self.task = TaskState()
         self.cancel = Event()
@@ -48,6 +52,8 @@ class AgentPipeline(unittest.TestCase):
         self.assertEqual(self.sim.windows["0x1"]["workspace"]["id"], 3)
         self.assertEqual(self.task.status, "completed")
         self.assertEqual(reply, "Calculator is on workspace 3.")
+        self.assertEqual(trace_dir(), self.directory / "state" / "omarchy-dive" / "traces")
+        self.assertEqual(len(list(trace_dir().glob("*.jsonl"))), 1)
 
     def test_unavailable_endpoint_recovers_on_new_request(self):
         self.assertIn("failed", self.ask("Open Calculator", httpx.Response(503)))
