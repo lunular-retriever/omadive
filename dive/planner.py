@@ -1614,7 +1614,7 @@ def respond(brain, messages, action_mode=False, confirm=lambda *_: False,
             try:
                 answer = manage(brain, memory, request, task, cancelled, context)
             except (ValueError, KeyError, TypeError, OSError, sqlite3.Error, httpx.HTTPError, RuntimeError) as exc:
-                task.status = "cancelled" if cancelled.is_set() else "blocked"
+                # A failed save can be retried against the same completed task.
                 answer = "Memory request could not be completed: " + str(exc)[:150]
         elif definition:
             try:

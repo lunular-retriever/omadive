@@ -115,6 +115,17 @@ class WorkflowTests(unittest.TestCase):
                               {'role': 'user', 'content': 'Show my files.'}], context=context, memory=self.store, user_request=False))
         self.assertEqual(self.store.entries('workflow'), prior)
 
+    def test_retry_save_after_invalid_name(self):
+        task = TaskState(status='completed', durable_steps=[{'kind': 'workspace', 'workspace': 2}])
+
+        def save(name):
+            messages = [{'role': 'user', 'content': 'Save what we just did as ' + name}]
+            return ''.join(respond(None, messages, True, task=task, memory=self.store))
+
+        self.assertIn('could not be completed', save('Long name ' * 15))
+        self.assertIn('Saved workflow', save('Reading'))
+        self.assertEqual(task.status, 'completed')
+
     def test_file_type_and_newest_search(self):
         root = Path(self.tmp.name)
         files = [root / name for name in ('old.PDF', 'Lécture new.pdf', 'report.pdf.txt')]
