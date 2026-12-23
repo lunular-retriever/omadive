@@ -206,4 +206,4 @@ The earlier M8 IDs above refer to the already delivered app-launch hotfix.
 | M24.5 | Privacy and authorization review | Completed focused review; existing scoped protections and approval preference preserved |
 | M24.6 | Consolidated automated acceptance and resources | Completed compact smoke; 90 regressions, live A–G/J and isolated H/I, synthetic speech; physical and sustained daily use pending |
 | M24.7 | User documentation and manual acceptance | Completed; guide and 25-minute checklist |
-| M24.8 | Final deployment and release checkpoint | Completed; implementation `fb1a60d` deployed, healthy; human acceptance pending |
+| M24.8 | Final deployment and release checkpoint | Completed; implementation `8182119` deployed, healthy; human acceptance pending |
