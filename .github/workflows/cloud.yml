@@ -21,6 +21,10 @@ jobs:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: requirements.txt
+      - name: Install Qt offscreen runtime libraries on the hosted runner
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libfontconfig1
       - run: python -m pip install -r requirements.txt
       - run: python -m pip check
       - run: bash tests/cloud.sh
