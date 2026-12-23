@@ -13,3 +13,4 @@ bash -n omadive
 bash -n packaging/bootstrap.sh
 python -m unittest discover -s tests
 python tests/m12_lifecycle.py
+python tests/agent_steering.py

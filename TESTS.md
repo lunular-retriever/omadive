@@ -1,4 +1,8 @@
 # Validation ledger
+
+## Cloud agent pipeline
+
+Ran bash tests/cloud.sh with Python 3.12. All 115 discovered tests, 24 approval cycles and the offscreen steering script passed. The 17 new scenarios cover native dispatch, visual verification, policy, interruption, workflow continuation and failure recovery. See the [replay instructions and native checks](docs/cloud-agent.md).
 | Check | Result | Retest |
 |---|---|---|
 | Supplied infrastructure document and live config | IQ2 model selected, loopback 18281 | After user switch if resource measurements needed |

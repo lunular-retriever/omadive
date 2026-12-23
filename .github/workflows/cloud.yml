@@ -27,4 +27,5 @@ jobs:
           sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libfontconfig1
       - run: python -m pip install -r requirements.txt
       - run: python -m pip check
-      - run: bash tests/cloud.sh
+      - name: Run regressions, scripted agent scenarios and offscreen Qt workers
+        run: bash tests/cloud.sh

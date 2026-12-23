@@ -210,3 +210,4 @@ The earlier M8 IDs above refer to the already delivered app-launch hotfix.
 
 | Naming | Rename public project and launcher to `omadive` | Completed in source; existing deployment compatible |
 | Review | [Independent reliability and engineering improvement — Devin](docs/reliability-review.md) | Cloud validation passed, local acceptance pending | M24, Naming |
+| Integration | [Scripted agent pipeline and Qt steering](docs/cloud-agent.md) | Cloud validation passed, local acceptance pending | Review |
