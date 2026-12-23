@@ -143,7 +143,9 @@ class StrataBrain(OpenAICompatBrain):
                         choices = data.get("choices", [])
                         if not choices:
                             continue
-                        self.finish_reason = choices[0].get("finish_reason") or self.finish_reason
+                        if self.finish_reason or len(choices) != 1:
+                            raise ValueError("Unexpected stream choice")
+                        self.finish_reason = choices[0].get("finish_reason")
                         delta = choices[0].get("delta", {})
                         if any(delta.get(k) for k in ("content", "reasoning_content", "reasoning", "tool_calls")):
                             self.metrics.setdefault("first_delta_seconds", round(time.monotonic() - started, 3))
@@ -153,8 +155,11 @@ class StrataBrain(OpenAICompatBrain):
                             generated_chars += len(content)
                             on_text(content)
                         for part in delta.get("tool_calls") or []:
+                            index = part.get("index", 0)
+                            if type(index) is not int or index < 0:
+                                raise ValueError("Invalid call index")
                             entry = calls.setdefault(
-                                part.get("index", 0),
+                                index,
                                 {
                                     "id": "",
                                     "type": "function",
@@ -172,7 +177,22 @@ class StrataBrain(OpenAICompatBrain):
                                 entry["function"][key] += value
                                 generated_chars += len(value)
 
-        run_cancellable(receive, cancelled, min(self.timeout, remaining))
+        try:
+            run_cancellable(receive, cancelled, min(self.timeout, remaining))
+            if self.finish_reason == "tool_calls":
+                # Validate the entire batch before any consumer can run its first call.
+                if not calls or sorted(calls) != list(range(len(calls))):
+                    raise ValueError("Missing call")
+                for entry in calls.values():
+                    function = entry["function"]
+                    if not entry["id"].strip() or not function["name"].strip():
+                        raise ValueError("Incomplete call")
+                    if not isinstance(json.loads(function["arguments"]), dict):
+                        raise ValueError("Invalid arguments")
+            elif not self.finish_reason and not calls and not cancelled.is_set():
+                raise ValueError("Missing completion")
+        except (ValueError, TypeError, AttributeError, KeyError, RecursionError) as exc:
+            raise ValueError("Malformed reasoning stream; request stopped") from exc
         self.metrics["duration"] = round(time.monotonic() - started, 3)
         if not self.last_usage:
             self.last_usage = max(1, generated_chars // 3)

@@ -109,6 +109,13 @@ def monitor_geometry(monitor):
             round(height / monitor["scale"]))
 
 
+def window_key(window):
+    if not window:
+        return None
+    return tuple(window.get(k) for k in ("address", "pid", "class", "title", "at", "size",
+                                         "workspace", "monitor", "fullscreen", "hidden"))
+
+
 def capture(max_side=None, monitor_name=None):
     """Capture a monitor at native resolution unless a caller requests resizing."""
     monitor = next((m for m in hypr("monitors")
@@ -125,7 +132,7 @@ def capture(max_side=None, monitor_name=None):
         raise RuntimeError("Monitor changed during capture; observe again")
     if active:
         current = hypr("activewindow")
-        if any(active.get(k) != current.get(k) for k in ("address", "at", "size", "workspace", "title")):
+        if window_key(active) != window_key(current):
             raise RuntimeError("Active window changed during capture; observe again")
     if active and active.get("class") == "omarchy-dive":
         active = None
@@ -227,8 +234,16 @@ def move(x, y):
         raise RuntimeError("Pointer did not reach target")
 
 
-def click(x, y):
+def check_pointer_target(expected_window):
+    # Hover and focus-follows-mouse can change the recipient during move().
+    check_cancelled()
+    if expected_window is not None and window_key(hypr("activewindow")) != window_key(expected_window):
+        raise RuntimeError("Active window changed during pointer motion")
+
+
+def click(x, y, *, expected_window=None):
     move(x, y)
+    check_pointer_target(expected_window)
     pointer("click", "left")
     return "Clicked target"
 
@@ -270,10 +285,12 @@ def scroll(direction, amount=3):
     return "Scrolled"
 
 
-def drag(x, y, end_x, end_y):
+def drag(x, y, end_x, end_y, *, expected_window=None):
     # Validate both endpoints, then return to the start before holding a button.
     move(end_x, end_y)
+    check_pointer_target(expected_window)
     move(x, y)
+    check_pointer_target(expected_window)
     pointer("drag", end_x - x, end_y - y)
     return "Dragged pointer"
 
@@ -744,8 +761,13 @@ def window_state(address, state):
             "verified": bool(after[key]) == desired, "input_delivered": delivered, "already_satisfied": not delivered}
 
 
-def close_window(address):
-    address = resolve_window(address)
+def close_window(address, *, expected_window=None):
+    if expected_window is None:
+        address = resolve_window(address)
+    else:
+        current = next((w for w in windows() if w["address"] == address), None)
+        if window_key(current) != window_key(expected_window):
+            return {"error": "Window changed before close"}
     dispatch(f'hl.dsp.window.close({{window="address:{address}"}})')
     try:
         wait_state(lambda: not any(w["address"] == address for w in windows()), "Window close")

@@ -1,0 +1,30 @@
+name: Cloud regressions
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  offscreen:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      # Detect the repository's SHA-256 object format before initializing Git.
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install Qt offscreen runtime libraries on the hosted runner
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libfontconfig1
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pip check
+      - run: bash tests/cloud.sh

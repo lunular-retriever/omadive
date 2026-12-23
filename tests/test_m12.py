@@ -17,6 +17,32 @@ from dive.reasoning import StrataBrain
 
 
 class M12Tests(unittest.TestCase):
+    def test_malformed_stream_blocks_entire_turn(self):
+        first = {"index": 0, "id": "one", "function": {"name": "workspace", "arguments": '{"number":"3"}'}}
+        def event(*parts, finish=None):
+            choice = {"delta": {"tool_calls": parts}, "finish_reason": finish}
+            return "data: " + json.dumps({"choices": [choice]}) + "\n\n"
+
+        end = event(finish="tool_calls")
+        partial = {"index": 1, "id": "two", "function": {"name": "workspace", "arguments": "{"}}
+        for payload in (event(first, partial) + end, event(first) + "data: {\n\n",
+                        event(dict(first, index=-1)) + end, event(first) + end + event(first),
+                        'data: {"choices":[{"delta":null}]}\n\n'):
+            with self.subTest(payload=payload):
+                brain = object.__new__(StrataBrain)
+                brain.timeout = 5
+                brain._client = SimpleNamespace(headers={})
+                transport = httpx.MockTransport(lambda _: httpx.Response(200, text=payload))
+                client = httpx.AsyncClient(transport=transport)
+                messages = [{"role": "system", "content": ""}, {"role": "user", "content": "Switch to workspace 3"}]
+                context = SimpleNamespace(previous="0x1", snapshot=lambda refresh=False: {"active_window": {"address": "0x1"}})
+                with patch.object(StrataBrain, "_payload", return_value={}), patch(
+                    "dive.reasoning.httpx.AsyncClient", return_value=client
+                ), patch.object(desktop, "dispatch") as dispatch:
+                    answer = "".join(respond(brain, messages, True, context=context))
+                dispatch.assert_not_called()
+                self.assertIn("Malformed", answer)
+
     def test_risk_cannot_be_overridden_by_visual_assessment(self):
         evidence = {'label': 'Delete', 'nearby': '', 'effect': 'ordinary_control'}
         point = Target(10, 10, 'Deixis')

@@ -9,17 +9,11 @@ import time
 import weakref
 
 from dive import desktop
+from dive.desktop import window_key
 from dive.context import DesktopContext
 
 
 _current = ContextVar("desktop_observations", default=None)
-
-
-def window_key(window):
-    if not window:
-        return None
-    return tuple(window.get(k) for k in ("address", "pid", "title", "at", "size",
-                                         "workspace", "monitor", "fullscreen", "hidden"))
 
 
 def derived(category, key, read):

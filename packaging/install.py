@@ -35,16 +35,26 @@ def remove_block(text):
     if END not in rest:
         raise RuntimeError("Invalid managed bindings block order")
     _, after = rest.split(END, 1)
-    return before.rstrip() + "\n" + after.lstrip("\n")
+    # Remove only the managed separator and the end marker's line break.
+    if before.endswith("\r\n\r\n"):
+        before = before[:-2]
+    elif before.endswith("\n\n"):
+        before = before[:-1]
+    return before + after.removeprefix("\r\n" if after.startswith("\r\n") else "\n")
 
 
-def write(path, text):
+def personal_bindings(path):
+    with path.open(encoding="utf-8", newline="") as stream:
+        return remove_block(stream.read())
+
+
+def write(path, content):
     path.parent.mkdir(parents=True, exist_ok=True)
     # Preserve the existing file mode and replace only after a complete write.
-    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
+    with tempfile.NamedTemporaryFile(mode="wb", dir=path.parent, delete=False) as stream:
         temporary = Path(stream.name)
         try:
-            stream.write(text)
+            stream.write(content.encode("utf-8") if isinstance(content, str) else content)
             stream.flush()
             os.fsync(stream.fileno())
             if path.exists():
@@ -68,18 +78,24 @@ def setup():
         raise RuntimeError(f"Missing Omarchy bindings: {BINDINGS}")
     if (BIN.exists() or BIN.is_symlink()) and BIN.resolve() != ROOT / "omadive":
         raise RuntimeError("Launcher path already occupied")
-    original = remove_block(BINDINGS.read_text())
+    # Atomic replacement must update the dotfile, preserving any user-managed link.
+    bindings = BINDINGS.resolve(strict=True)
+    original = personal_bindings(bindings)
     directory = backup_integration()
     backup = directory / BINDINGS.name
     block = (ROOT / "packaging/omarchy-dive.lua").read_text()
-    write(BINDINGS, original.rstrip() + "\n\n" + block)
+    newline = "\r\n" if original.endswith("\r\n") else "\n"
+    if original and not original.endswith("\n"):
+        original += newline
+    separator = newline if original else ""
+    write(bindings, original + separator + block.replace("\n", newline))
     try:
         call("hyprctl", "reload")
         errors = subprocess.check_output(["hyprctl", "configerrors"], text=True).strip()
         if errors:
             raise RuntimeError(errors)
     except Exception:
-        shutil.copy2(backup, BINDINGS)
+        write(bindings, backup.read_bytes())
         call("hyprctl", "reload")
         raise
     for name in ("omarchy-dive.service", "omarchy-dive-grounding.service"):
@@ -100,7 +116,8 @@ def setup():
 
 
 def uninstall():
-    original = remove_block(BINDINGS.read_text()) if BINDINGS.exists() else None
+    bindings = BINDINGS.resolve(strict=True) if BINDINGS.exists() else None
+    original = personal_bindings(bindings) if bindings else None
     backup_integration()
     subprocess.run(
         ["systemctl", "--user", "disable", "--now", "omarchy-dive.service"], check=False
@@ -108,8 +125,8 @@ def uninstall():
     subprocess.run(
         ["systemctl", "--user", "stop", "omarchy-dive-grounding.service"], check=False
     )
-    if BINDINGS.exists():
-        write(BINDINGS, original)
+    if bindings:
+        write(bindings, original)
     for path in (
         UNIT / "omarchy-dive.service",
         UNIT / "omarchy-dive-grounding.service",
