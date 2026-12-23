@@ -719,9 +719,9 @@ class Assistant(QWidget):
         except (OSError, RuntimeError, ValueError, desktop.subprocess.SubprocessError):
             pass
 
-    def confirm(self, name, args):
-        generation = self.cancelled
-        if generation.is_set():
+    def confirm(self, name, args, *, generation=None):
+        generation = generation or self.cancelled
+        if generation is not self.cancelled or generation.is_set():
             return False
         event = threading.Event()
         request = {"name": name, "args": args, "event": event, "allowed": False,
@@ -736,7 +736,7 @@ class Assistant(QWidget):
         while not event.wait(0.1):
             if generation.is_set():
                 return False
-        return request["allowed"] and not generation.is_set()
+        return request["allowed"] and generation is self.cancelled and not generation.is_set()
 
     def ask_confirmation(self, request):
         if request["cancelled"].is_set():
@@ -800,7 +800,8 @@ class Assistant(QWidget):
         request, self.pending_confirmation = self.pending_confirmation, None
         box.finished.disconnect(self.finish_confirmation)
         box.deleteLater()
-        approved = code == QDialog.DialogCode.Accepted and not request["cancelled"].is_set()
+        approved = (code == QDialog.DialogCode.Accepted
+                    and request["cancelled"] is self.cancelled and not request["cancelled"].is_set())
         self.pointer.clear()
         if approved:
             self.hide()
@@ -1191,7 +1192,7 @@ class Assistant(QWidget):
                         self.brain,
                         request_history,
                         action,
-                        self.confirm,
+                        lambda name, args: self.confirm(name, args, generation=generation),
                         generation,
                         request_capture,
                         mark,

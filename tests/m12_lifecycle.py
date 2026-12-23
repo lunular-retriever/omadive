@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 with tempfile.TemporaryDirectory(prefix='dive-m12-') as runtime:
     os.environ['XDG_RUNTIME_DIR'] = runtime
+    os.environ['XDG_CONFIG_HOME'] = runtime
+    os.environ.pop('HYPRLAND_INSTANCE_SIGNATURE', None)
     os.environ['QT_QPA_PLATFORM'] = 'offscreen'
     from PySide6.QtWidgets import QApplication, QDialog
     from dive.ui import Assistant
@@ -47,12 +49,25 @@ with tempfile.TemporaryDirectory(prefix='dive-m12-') as runtime:
         assert outcomes[-1] == (n % 3 == 0)
         assert window.confirm_dialog is None
 
+    # Delay a worker request across a generation handoff. Neither a late call
+    # nor a queued one may attach a dialog to the replacement generation.
+    old = window.cancelled = threading.Event()
+    settled = threading.Event()
+    window.post_ui('confirm', {'event': settled, 'cancelled': old}, generation=old)
+    window.post_ui('text', 'obsolete', generation=old)
+    old.set()
     window.cancelled = threading.Event()
-    with patch('dive.desktop.capture', return_value='synthetic'):
+    window.process_ui_events()
+    assert settled.is_set() and window.confirm_dialog is None
+    assert 'obsolete' not in window.output.toPlainText()
+    assert not window.confirm('close_window', {}, generation=old)
+
+    with patch.object(window.desktop_context, 'snapshot', return_value={}), \
+            patch('dive.desktop.capture', return_value='synthetic'):
         worker = threading.Thread(target=lambda: outcomes.append(window.capture_screen()))
         worker.start()
         until(lambda: not worker.is_alive())
         worker.join()
     assert outcomes[-1] == 'synthetic'
     window.server.close()
-    print('24 approval accept/reject/cancel cycles and capture event lifecycle passed')
+    print('24 approval cycles, stale generation rejection and capture event lifecycle passed')
