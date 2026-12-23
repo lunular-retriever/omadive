@@ -1,13 +1,31 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+for prerequisite in uv gcc pkg-config wayland-scanner curl sha256sum hyprctl grim wtype tesseract quickshell systemctl; do
+  command -v "$prerequisite" >/dev/null || { echo "Missing prerequisite: $prerequisite" >&2; exit 1; }
+done
+pkg-config --exists wayland-client xkbcommon || { echo "Missing Wayland or xkbcommon development files" >&2; exit 1; }
 if [[ ! -x .venv/bin/python || ! -f artifacts/deixis/Deixis-0.8B-Q6_K.gguf ]]; then
   available=$(df -Pk . | awk 'NR==2{print $4}')
   if (( available < 3145728 )); then echo 'At least 3 GiB free disk space is needed for setup.' >&2; exit 1; fi
 fi
 export UV_CACHE_DIR="$PWD/.uv-cache"
 [[ -x .venv/bin/python ]] || uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python -r requirements.txt
+if ! .venv/bin/python - <<'PYTHON'
+from importlib.metadata import version, PackageNotFoundError
+from pathlib import Path
+try:
+    for line in Path('requirements.txt').read_text().splitlines():
+        name, expected = line.split('==', 1)
+        if version(name) != expected:
+            raise SystemExit(1)
+except PackageNotFoundError:
+    raise SystemExit(1)
+PYTHON
+then
+    uv pip install --python .venv/bin/python -r requirements.txt
+fi
+uv pip check --python .venv/bin/python
 native/build.sh
 mkdir -p artifacts/llama artifacts/deixis
 fetch() {

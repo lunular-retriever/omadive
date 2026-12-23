@@ -194,3 +194,16 @@ The earlier M8 IDs above refer to the already delivered app-launch hotfix.
 | M23.5 | Selected native application integrations | Completed; Folio/Papers exact location checks, MIME handlers and open-document inspection | M23.4 |
 | M23.6 | Adaptation and task continuity | Completed; live cancellation between steps, temporary skip and re-observation; isolated Qt handoff passed | M23.2 |
 | M23.7 | Focused acceptance and deployment | Completed; live A–H, 86 regressions, steering/approval lifecycle, deployment and cancellation passed | M23.2–6 |
+
+## M24 — Release readiness, reliability and maintenance
+
+| Task | Scope | Status |
+|---|---|---|
+| M24.1 | Release baseline and unresolved defects | Baseline verified |
+| M24.2 | Focused stability and failure handling | Configuration and dependency error handling fixed; Qt regressions passed |
+| M24.3 | Lifecycle and configuration compatibility | Atomic settings, restart limits implemented; deployment check pending |
+| M24.4 | Installation, maintenance, backup and rollback | Installer preflight and integration backups implemented; isolated regression |
+| M24.5 | Privacy and authorization review | Existing scoped protections reviewed; approval preference preserved |
+| M24.6 | Consolidated automated acceptance and resources | 88 unit regressions and isolated Qt lifecycle passed; live smoke pending |
+| M24.7 | User documentation and manual acceptance | Guide and 25-minute checklist prepared |
+| M24.8 | Final deployment and release checkpoint | Pending |

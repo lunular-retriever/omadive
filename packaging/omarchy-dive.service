@@ -1,4 +1,6 @@
 [Unit]
+StartLimitIntervalSec=60
+StartLimitBurst=3
 Description=Omarchy Dive local desktop assistant
 After=graphical-session.target omarchy-dive-grounding.service
 Wants=omarchy-dive-grounding.service

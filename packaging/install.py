@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import time
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
@@ -26,26 +27,52 @@ def call(*args):
 
 
 def remove_block(text):
-    if START not in text:
+    if START not in text and END not in text:
         return text
     if text.count(START) != 1 or text.count(END) != 1:
         raise RuntimeError("Invalid managed bindings block")
     before, rest = text.split(START, 1)
+    if END not in rest:
+        raise RuntimeError("Invalid managed bindings block order")
     _, after = rest.split(END, 1)
     return before.rstrip() + "\n" + after.lstrip("\n")
 
 
 def write(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
+    # Preserve the existing file mode and replace only after a complete write.
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+            if path.exists():
+                temporary.chmod(path.stat().st_mode & 0o777)
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def backup_integration():
+    directory = STATE / f"integration-{time.time_ns()}"
+    directory.mkdir(parents=True, mode=0o700)
+    for path in (BINDINGS, UNIT / "omarchy-dive.service", UNIT / "omarchy-dive-grounding.service", APPLICATION):
+        if path.is_file():
+            shutil.copy2(path, directory / path.name)
+    return directory
 
 
 def setup():
-    STATE.mkdir(parents=True, exist_ok=True)
-    backup = STATE / f"bindings-{time.time_ns()}.lua"
-    shutil.copy2(BINDINGS, backup)
+    if not BINDINGS.is_file():
+        raise RuntimeError(f"Missing Omarchy bindings: {BINDINGS}")
+    if (BIN.exists() or BIN.is_symlink()) and BIN.resolve() != ROOT / "omarchy-dive":
+        raise RuntimeError("Launcher path already occupied")
+    original = remove_block(BINDINGS.read_text())
+    directory = backup_integration()
+    backup = directory / BINDINGS.name
     block = (ROOT / "packaging/omarchy-dive.lua").read_text()
-    write(BINDINGS, remove_block(BINDINGS.read_text()).rstrip() + "\n\n" + block)
+    write(BINDINGS, original.rstrip() + "\n\n" + block)
     try:
         call("hyprctl", "reload")
         errors = subprocess.check_output(["hyprctl", "configerrors"], text=True).strip()
@@ -60,8 +87,6 @@ def setup():
             UNIT / name,
             (ROOT / "packaging" / name).read_text().replace("@ROOT@", str(ROOT)),
         )
-    if BIN.exists() and BIN.resolve() != ROOT / "omarchy-dive":
-        raise RuntimeError("Launcher path already occupied")
     BIN.parent.mkdir(parents=True, exist_ok=True)
     if not BIN.exists():
         BIN.symlink_to(ROOT / "omarchy-dive")
@@ -75,6 +100,8 @@ def setup():
 
 
 def uninstall():
+    original = remove_block(BINDINGS.read_text()) if BINDINGS.exists() else None
+    backup_integration()
     subprocess.run(
         ["systemctl", "--user", "disable", "--now", "omarchy-dive.service"], check=False
     )
@@ -82,7 +109,7 @@ def uninstall():
         ["systemctl", "--user", "stop", "omarchy-dive-grounding.service"], check=False
     )
     if BINDINGS.exists():
-        write(BINDINGS, remove_block(BINDINGS.read_text()))
+        write(BINDINGS, original)
     for path in (
         UNIT / "omarchy-dive.service",
         UNIT / "omarchy-dive-grounding.service",

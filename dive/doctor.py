@@ -14,18 +14,20 @@ parser.add_argument(
 )
 args = parser.parse_args()
 
-for binary in ("hyprctl", "grim", "wtype", "tesseract"):
+for binary in ("hyprctl", "grim", "wtype", "tesseract", "quickshell"):
     print(binary, "OK" if shutil.which(binary) else "missing")
-try:
-    with httpx.Client(timeout=3, trust_env=False) as client:
-        r = client.get(
-            BASE_URL + "/models", headers={"Authorization": "Bearer " + credential()}
-        )
-        print("Strata:", r.status_code, MODEL if r.is_success else "")
+with httpx.Client(timeout=3, trust_env=False) as client:
+    try:
+        r = client.get(BASE_URL + "/models", headers={"Authorization": "Bearer " + credential()})
+        alias_present = r.is_success and any(item.get("id") == MODEL for item in r.json().get("data", []))
+        print("Strata:", r.status_code, MODEL if alias_present else "expected alias unavailable")
+    except Exception as exc:
+        print("Strata unavailable:", type(exc).__name__)
+    try:
         r = client.get("http://127.0.0.1:18284/health")
         print("Deixis:", r.status_code)
-except Exception as exc:
-    print("Model endpoint unavailable:", type(exc).__name__)
+    except Exception as exc:
+        print("Deixis unavailable:", type(exc).__name__)
 print(
     "stt-whisper-small",
     "OK"

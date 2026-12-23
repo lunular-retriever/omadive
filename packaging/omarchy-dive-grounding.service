@@ -1,4 +1,6 @@
 [Unit]
+StartLimitIntervalSec=60
+StartLimitBurst=3
 Description=Omarchy Dive CPU grounding model
 PartOf=omarchy-dive.service
 

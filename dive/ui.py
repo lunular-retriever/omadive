@@ -1,6 +1,5 @@
 """Native Qt Wayland assistant window and local control socket."""
 
-import json
 from copy import deepcopy
 import os
 import queue
@@ -41,6 +40,7 @@ from dive.task import TaskState, history_window
 from dive.guidance import GuidedSession, requested, sample, fingerprint
 from dive.reasoning import StrataBrain, ensure_strata
 from dive.voice import Voice
+from dive.settings import load_settings, save_settings
 from dive.conversation import guided_followup, session_command, spoken_sentences
 from dive.session import Interaction, command as steering_command, correction, delegation, question
 
@@ -81,8 +81,7 @@ class Assistant(QWidget):
             "endpoint_ms": 800,
             "assistant_pointer": True,
         }
-        if CONFIG.exists():
-            self.settings.update(json.loads(CONFIG.read_text()))
+        self.settings = load_settings(CONFIG, self.settings)
         self.voice = Voice(
             self.settings["language"],
             self.settings["microphone"],
@@ -411,9 +410,10 @@ class Assistant(QWidget):
     def save_settings(self, *_):
         key = "conversation_speak" if self.conversation else "speak"
         self.settings[key] = self.speak.isChecked()
-        CONFIG.parent.mkdir(parents=True, exist_ok=True)
-        CONFIG.write_text(json.dumps(self.settings, indent=2))
-        CONFIG.chmod(0o600)
+        try:
+            save_settings(CONFIG, self.settings)
+        except OSError as exc:
+            self.set_status(f"Could not save settings: {type(exc).__name__}")
 
     def edit_settings(self):
         if self.busy or self.recording or self.conversation:
@@ -1251,7 +1251,9 @@ class Assistant(QWidget):
                         speech_queue.put(sentence)
             except Exception as exc:
                 if not generation.is_set():
-                    post("text", "\nError: " + str(exc)[:250])
+                    request_task.status = "error"
+                    result = "Request failed: " + type(exc).__name__ + ". Check Dive diagnostics and try again."
+                    post("text", "\n" + result)
             finally:
                 if generation.is_set() and request_task.status == "running":
                     request_task.status = "cancelled"
