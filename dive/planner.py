@@ -517,7 +517,8 @@ def _respond(
             tools["click_target"][1]["function"]["parameters"]["properties"] = {"target": {"type": "string"}}
     objective = scope.objective(messages[-1]["content"]) if scope else messages[-1]["content"]
     request = objective.lower().strip()
-    explicit_action = bool(scope or re.match(
+    selected = "click_target" if scope and not scope.remaining else initial_tool(request, action_mode)
+    explicit_action = bool(scope or selected == "workspace" or re.match(
         r"^(?:(?:please|can you|could you|would you|i want you to)\s+)*(?:open|launch|start|switch|change|move|focus|click|tap|type|enter|write|scroll|set|turn|mute|unmute|increase|decrease|pause|resume|play|stop|close|lock|arrange|drag|go to|find .* and open|organize|prepare|make|configure|enable|disable|undo)\b", request
     ))
     if explicit_action and not action_mode and not guided:
@@ -536,7 +537,6 @@ def _respond(
             on_text(answer)
         yield answer
         return
-    selected = "click_target" if scope and not scope.remaining else initial_tool(request, action_mode)
     if selected not in tools:
         selected = None
     media_request = re.fullmatch(r"(?:please )?(play|pause|resume|stop)(?: (?:the )?(?:music|playback))?(?: (?:in|on) ([\w .-]+))?[.!?]?", request)

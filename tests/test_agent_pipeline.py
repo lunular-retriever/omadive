@@ -97,6 +97,19 @@ class AgentPipeline(unittest.TestCase):
         self.assertEqual(reply, "Workspace 1 has one window.")
         self.assertEqual(self.task.status, "completed")
 
+    def test_workspace_shorthand_requires_a_verified_switch(self):
+        reply = self.ask("Go next workspace", stream(LAUNCH), stream(text="Switched."))
+        self.assertFalse(self.sim.inputs)
+        self.assertEqual(self.sim.workspace, 1)
+        self.assertIn("no desktop tool succeeded", reply)
+        self.assertEqual(self.task.status, "blocked")
+
+        reply = self.ask("Go next workspace", stream(("workspace", {"number": "7"})))
+        self.assertEqual(self.sim.inputs, [("workspace", 2)])
+        self.assertEqual(self.sim.workspace, 2)
+        self.assertIn("workspace 2", reply)
+        self.assertEqual(self.task.status, "completed")
+
     def test_pause_targets_requested_player_only_once(self):
         self.sim.players.update(tidal="Playing", browser="Playing")
         for _ in range(2):
