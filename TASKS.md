@@ -193,4 +193,4 @@ The earlier M8 IDs above refer to the already delivered app-launch hotfix.
 | M23.4 | Filesystem and directory operations/verification | Completed; bounded extension search, exact path evidence, equal-basename directories tested | M23.1 |
 | M23.5 | Selected native application integrations | Completed; Folio/Papers exact location checks, MIME handlers and open-document inspection | M23.4 |
 | M23.6 | Adaptation and task continuity | Completed; live cancellation between steps, temporary skip and re-observation; isolated Qt handoff passed | M23.2 |
-| M23.7 | Focused acceptance and deployment | Live A–H checks and 86 regressions passed; deployment pending | M23.2–6 |
+| M23.7 | Focused acceptance and deployment | Completed; live A–H, 86 regressions, steering/approval lifecycle, deployment and cancellation passed | M23.2–6 |
